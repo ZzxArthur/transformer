@@ -1,8 +1,8 @@
 # Transformer 学习
 
-更新：2026-12-02。课程目录为 `/home/hatepp/SSD512/transformer`，使用独立 Conda 环境 `transformer-learning`。当前核心目标是理解并亲手实现 Transformer。先做一个能训练、生成文本的小型 decoder-only 语言模型，再补齐原始 encoder–decoder 结构。既有 VLA 练习不作为当前作业。
+更新：2026-12-05。课程目录为 `/home/hatepp/SSD512/transformer`，使用独立 Conda 环境 `transformer-learning`。当前核心目标是理解并亲手实现 Transformer。先做一个能训练、生成文本的小型 decoder-only 语言模型，再补齐原始 encoder–decoder 结构。既有 VLA 练习不作为当前作业。
 
-当前练习：[04_transformer_block.py](04_transformer_block.py)，新建空文件，由用户在已通过的批量多头注意力基础上，实现原文顺序的残差、LayerNorm 与 FFN，并接词表头和 CE。模块 1、2、3 当前样本 CPU 前向均已验收，尚未更新参数或训练；原代码保留。
+当前练习：[06_encoder_block.py](06_encoder_block.py)，新建空文件。模块 5 已验收用户的 3000 更新训练/验证及最优权重保存：每 50 更新评估一次，第 400 步验证 CE 最低 0.2586737275；第 3000 步 train/val CE=0.1210199371/1.0597918034，展示了当前微型数据上的过拟合。当前唯一下一步是对照原文实现双向 EncoderBlock，与相同参数的现有因果 block 比较右侧输入扰动的影响；随后学习 cross-attention 和完整 decoder。
 
 ## 教与学的分工
 
@@ -60,9 +60,238 @@ cd /home/hatepp/SSD512/transformer
 
 不按时间自动通过。先用 CPU 和小模型，进入实际训练时根据机器资源决定规模；不在准备阶段承诺训练时长或文本质量。
 
-## 当前模块 4：Transformer block
+## 当前模块 6：双向 EncoderBlock 与因果 block 对照
 
-文件：[04_transformer_block.py](04_transformer_block.py)，新建为 0 字节空文件。当前目标是从已实现的因果多头注意力，组成一个完整 block，再计算下一 token logits 与 CE。本轮可继续用顺序脚本，不要求立即引入 `nn.Module`、堆叠或优化器；一个 block 前向通过后，再学习模型组织与一次参数更新。核心由用户写，01–03 原文件保留。
+新文件：[06_encoder_block.py](06_encoder_block.py)，已创建为空文件；用户实现核心。已完成小型 decoder-only LM 的注意力、多头、位置、Post-LN block、参数更新、源句生成、训练/验证和保存/加载，当前回到原始 encoder–decoder 架构。先理解完整源句如何经 encoder 变成 memory，再学习 decoder 如何用 cross-attention 读取 memory。
+
+### 原文与目的
+
+对应原文 §3、§3.1、§3.2.3 及图 1。原始 encoder 在已知完整源句上使用双向 self-attention，输出每个源位置的上下文表示；decoder 使用因果 self-attention 处理已知目标前缀，并额外通过 encoder–decoder attention 读取 encoder 输出。当前已有的 LM 只有因果 self-attention，没有 encoder 输出及 cross-attention，不等于完整原论文 decoder。
+
+EncoderBlock 本轮保留现有 Post-LN 结构：`U=LN1(X+MHA(X))`，`Y=LN2(U+FFN(U))`，FFN 仍为16→64→16、ReLU，两个独立LN。算法差异是本轮无 padding 的 self-attention 不再屏蔽上三角：`A=softmax(QK^T/sqrt(8),dim=-1)`，`head=A@V`，各头拼接再经输出投影。Q/K/V 仍由同一个 X 通过三个独立投影产生。
+
+完整源句在生成之前已给定，所以 encoder 可以读取右侧源词。不要直接删除现有下一 token LM 的 mask 后继续用原 CE 宣称预测有效；那会把未来目标信息送给预测位置。本轮只验证 encoder 表示接口，不计算 LM loss、不训练。
+
+### 数据、接口与参数
+
+- CPU 两线程、seed42；输入 `X=torch.randn(2,4,16)`，dtype float32，可视为 embedding+位置表示后的示例向量。torch.randn 从标准正态采样，本轮随机向量只是接口检查，不代表文字含义。
+- B=2，源序列长度 S=4，D=16，H=2，head_dim=8，FFN隐藏维64，无dropout、无padding。
+- 类名 EncoderBlock，构造函数参数由用户设计；接收 X `[B,S,16]`，返回 Y `[B,S,16]` 和各头注意力 A `[B,2,S,S]`，返回A是教学观察接口，不额外增加参数。
+- Q/K/V 拆头后 `[2,2,4,8]`，score/A `[2,2,4,4]`，每行概率和为1；上三角允许非零。不要断言每个浮点权重永远严格大于0，只检查当前小随机样例及可见性规则。
+- 层定义、属性名和参数形状沿用用户已有 TransformerBlock，方便从现有因果 block 用 load_state_dict 复制同一套参数；只改可见范围并返回A。现有04源码保留，不能把已验证LM的因果mask删掉。
+
+### 完整实现与验收
+
+1. 在空文件实现一个 EncoderBlock，沿用已有 QKV、拆头、缩放、softmax、合并投影、两次残差和Post-LN/FFN。
+2. 用 importlib 导入原 TransformerBlock，实例化因果 block 和新 encoder；用 load_state_dict 使参数相同，eval/no_grad 运行固定 X。无需接词表头、生成或加载旧训练权重。
+3. 打印输入/输出/A形状、一头的完整4×4注意力矩阵以及行和，确认双向可见范围。
+4. 构造 `X_changed=X.clone()`，执行 `X_changed[:,-1,0]+=1.0`，保持前面位置不动。对同一参数分别前向原始/改变后的输入，比较第一位置输出的最大绝对差：因果 block 应保持0（容差1e-6），双向 encoder 在本例通常改变。只改单个特征，避免整向量共同平移与LayerNorm不变性混淆。此为一次受控计算实验，不声称所有权重/扰动下必然变化。
+5. 当前只做一个完整 block 的前向对照，后续再接整个 encoder/cross-attention/完整 decoder；不扩展训练或新依赖。
+
+可复制导入：
+
+```python
+import math
+import importlib
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+```
+
+英文职责注释：
+
+```text
+Build an encoder block with bidirectional self-attention.
+Return contextual features and per-head attention weights.
+Copy the causal block weights for a controlled comparison.
+Compare the first output before and after changing the last input.
+```
+
+参考：[原论文 §3.1、§3.2.3 与图 1](https://papers.neurips.cc/paper_files/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf)。新练习仍为空，不计用户实现或验收。
+
+## 模块 5：训练集、验证集与最优检查点（已验收）
+
+文件：[05_train_and_validate.py](05_train_and_validate.py)。用户已将训练延长到3000更新，实际每50更新重新评估两项CE，并在验证CE不增时立即保存当前权重。教师执行实际源码并把本次torch.save重定向到TemporaryDirectory，随后严格加载临时最优检查点，验证重新计算的CE与记录一致；原正式权重保持原样，临时目录已自动删除。
+
+实际结果：step50 train/val CE=0.880888/0.846557；step400=0.2146061659/0.2586737275，为50/100/…/3000候选中的最优验证点；step3000=0.1210199371/1.0597918034。训练loss继续下降而验证loss回升，体现当前划分上的过拟合。当前共3000更新、72000训练监督token；无独立测试集，不把验证最优当作独立测试成绩。
+
+教师局部修正：打印由更新前的loss改为已重新计算的train_loss，输出标签“测试集”改“验证集”；best_val_loss保留为.item()得到的float；保存字典补step/val_loss元数据。未改用户模型、反传、优化器或3000步循环。修正后实际运行结果不变，临时保存/重载校验通过；正式已有文件未覆写，新增元数据在用户下一次正式运行时写出。仍未记录step0，本轮教学接受每50步网格作候选，不为初始基线追加工程；不宣称已比较初始模型或未评估轮次。下方保留最初300更新的教学配置，实际验收以本段为准。
+
+### 整体目标与原理
+
+前面已完成参数更新、不同起点覆盖、逐 token 生成和保存/加载。当前引入未参与梯度更新的整句留出集合，区分训练源句拟合与留出组合表现。原文 §6.1/§6.2 与表 3 使用 development set 调参和比较模型；本练习使用教学小语料及普通 CE，不复现论文翻译实验、label smoothing、BLEU 或 checkpoint averaging。
+
+对任意句子集合 D，逐 token 平均损失为 `L_D(theta) = -sum_{s in D}sum_{t=0..3}log p_theta(s[t+1] | s[:t+1]) / (4*len(D))`。训练集用此 loss 的梯度更新参数；验证集在同一模型参数下仅计算这个量，不调用 backward/step。两种 loss 公式相同，样本和用途不同。评估时输入真实前缀，仍受因果 mask 限制；不是用模型自由生成后的前缀求同一项 CE。
+
+训练 loss 下降不保证验证 loss 同步下降。若训练 loss 继续降、验证 loss 回升，提示对当前训练数据的过拟合；不能要求这份小数据在 300 步内一定出现回升。验证集用于选检查点后，不再是最终独立测试集。本轮只做固定的微型组合留出，不代表真实中文能力。
+
+### 固定数据与接口
+
+```python
+train_texts = [
+    "我爱机器人", "我看机器人",
+    "你爱机器人", "你看机器人",
+    "他爱机器人", "她看机器人",
+]
+val_texts = ["他看机器人", "她爱机器人"]
+```
+
+先按整句给定划分，再编码和构造输入/目标。不要先对八句抽重叠片段再随机分配，否则同一源句的信息可能横跨两侧。当前两条验证整句不在训练集中，但词表字符都已在训练集出现，且共享很多片段；这是已知字符的组合留出。
+
+词表只从训练文本构建：`tokens = sorted(set("".join(train_texts)))`，再用 enumerate 创建 token_to_id，共 9 个字符；验证沿用同一映射。sorted 只是让编号可复现，编号顺序不影响算法；无需保持旧六字词表的编号，因为本轮新建模型并保存自己的词表。入口一次确认验证字符都存在于训练词表即可，无需每层重复检查。
+
+每句都是五个字符。本轮固定起点，输入 ids[:,:-1]、目标 ids[:,1:]；不再在同轮累加四个起点，使训练/验证统计的 token 数清楚一致。训练 x/y 为 long [6,4]，logits [6,4,9]，flatten 为 [24,9] 与 [24]；验证 x/y 为 long [2,4]，logits [2,4,9]，flatten 为 [8,9] 与 [8]。词表维度使用 vocab_size，不硬编码 6。最大模型输入仍为四个 token，不需要 padding 或修改位置表。
+
+同一前缀“我”在训练数据中既对应下一字“爱”，也对应“看”，所以数据本身并不要求模型为唯一后续分配概率 1；训练 CE 不必降至 0，也不要求生成与每条指定句子全部精确匹配。本轮主要看 CE 与数据流，而非原句生成准确率。
+
+### 配置、实现职责与验收
+
+- CPU 两线程；建模前 seed=42；原架构 D=16/H=2/d_ff=64/两个 Post-LN block，vocab_size=9；全六句为一个训练 batch；SGD lr=0.01，共 300 次更新、7200 个训练监督 token。验证 token 不计入优化预算。
+- 开始更新前 step=0 评估一次；每完成 50 次更新评估一次，直到 step=300。每次先 model.eval()，在同一 no_grad 块中分别重新计算完整 train_loss 与 val_loss，打印同一步两个 .item() 数值，确保比较的是同一套参数。
+- 更新阶段 model.train()，只对训练 x/y 前向、CE、清梯度、backward、step。每轮仅此一个训练 batch，不复用已经 backward 的旧 logits。评估后下一次更新前恢复 train 模式。
+- best_val_loss 初值为 float("inf")。每次包括 step=0 的验证 loss 更小时，立即 torch.save 字典到同目录 `tiny_transformer_validation_best.pt`，包含 model_state_dict、token_to_id、step、val_loss（Python float），更新 best_val_loss 和 best_step。直接落盘，不把会继续跟随参数变化的 state_dict 引用当作独立最佳快照。
+- 旧 `tiny_transformer.pt` 为已验收的正式训练产物，保留。新检查点也是本轮正式训练结果，后续保留；不自动扩展早停、学习率调度、绘图或独立测试工程。
+- 可复制导入：`import torch`、`import importlib`、`import torch.nn.functional as F`、`from pathlib import Path`。04 的类与 Path(__file__).with_name 沿用已学接口，函数参数由用户设计。
+- 交付训练/验证形状、step 0/50/100/150/200/250/300 的 train/val loss、best_step 与 best_val_loss、正式最佳检查点。真实趋势以用户代码运行为准，不预设验证 loss 必须上升或每轮必降。
+
+英文职责注释：
+
+```text
+Build one vocabulary from the training texts and reuse it for validation.
+Create shifted input and target tensors for the two sentence sets.
+Update the model using training data only.
+Evaluate both losses at the same model parameters without gradients.
+Save the checkpoint with the lowest validation loss.
+```
+
+教师仅在内存验证本轮数据和配置可运行：seed=42、300 更新，train/val CE 从约 2.076198/2.083990 降至 0.243722/0.266405；未保存模型或验证脚本，不算用户完成。不同句子高度共享片段、同一前缀存在多种后续，不能据此保证逐句生成全对或真实中文泛化。
+
+参考：[原论文 §6.1、§6.2 与表 3](https://papers.neurips.cc/paper_files/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf)。
+
+## 模块 5：保存训练结果与独立加载生成（已验收）
+
+文件：[05_load_and_generate.py](05_load_and_generate.py)，用户已完成。2026-12-05 教师直接执行独立加载脚本，正式 tiny_transformer.pt 的 30 个参数张量全部恢复一致，模型处于 eval，参数无梯度，五种起始字续写 5/5 正确，未导入训练脚本。另在 BytesIO 中保存/重载并重建模型，同一输入 logits [2,4,6] 最大差为 0；这是内存 roundtrip 一致性检查，不追认对用户原保存瞬间 logits 的观察。正式检查点大小 37965 bytes，本轮大小/修改时间保持不变；未重跑训练、覆盖旧权重或生成临时磁盘产物。下方保留已学接口和实验记录。
+
+### 已验收的不同起点覆盖训练
+
+2026-12-05 教师运行用户最新 `05_context_windows.py`，CPU 两线程、seed=42、SGD lr=0.01、300 次更新。用户一次更新中依次前向四种起点，各自 backward，最后统一 step；每个起点输入为 `all_ids[:,s:-1]`、目标为 `all_ids[:,s+1:]`，T 为 4/3/2/1。每轮使用 8+6+4+2=20 个监督 token，总计 6000 个监督 token、1200 次 backward、300 次参数更新。
+
+实际输出 step 0 的四起点平均 CE=1.8928、step 250=0.0136；源码未另报训练结束后的最终 CE 或训练耗时，不把 step 250 当作最终值。五种生成均正确：我→我爱机器人、你→你爱机器人、爱→爱机器人、机→机器人、器→器人。当前 5/5 是训练源句的起点覆盖检查，尚无独立文本验证。
+
+这是一种有效的梯度累加写法：`zero_grad` 在四个 batch 前，四次 `loss.backward()` 累加梯度，`step` 在四个 batch 后。实际更新使用四个 batch 平均 CE 的和 `L0+L1+L2+L3`；打印的是这个和除以 4。它相当于对四起点平均目标使用学习率 0.04（当前无动量、无权重衰减 SGD），不能说 backward 前已经平均。若要优化目标也取平均，可对每个 loss/4 再 backward；不把这种归一化选择当作当前生成错误。四种长度各自 CE 默认按 token 取均值，所以等起点权重也不等于将全部 20 个 token 直接等权平均。
+
+此前布置的 A 固定起点、B 每步轮换起点，各 300 更新的匹配对照未由当前源文件实现；教师接受当前方案作为覆盖训练模块完成，不宣称已获得该 A/B 对照结果。独立文本划分与验证仍未完成。教师本轮未修改用户核心源码，验证用 python -B 和内存，未保存测试模型、脚本或日志。
+
+### 本轮目标与原理
+
+已完成的链路是字符编码→embedding/位置→两个因果 Post-LN block→词表 logits→CE 更新→逐 token 生成。本轮补上训练结果的持久化：结构代码定义 `f`，训练得到参数 `theta`，推理计算 `logits=f_theta(input_ids)`。保存/加载保持同一结构、参数和词表映射，前向公式不变；这是 PyTorch 工程接口，不是原始 Transformer 论文新增的网络模块。
+
+`model.state_dict()` 返回名称到参数/持久 buffer 的映射，当前可见 `input_embedding.weight [6,16]`、`position_embedding.weight [4,16]`、两个 block 的 Q/K/V 等权重、`logits_projected.weight [6,16]` 等；不包含模型类的 Python 定义或外部词表。保存字典中的 `model_state_dict` 与 `token_to_id`，模型结构仍由 04 的类提供。当前只做推理保存，后续若学习断点续训再补优化器与步数等状态。
+
+### 陌生接口与文件
+
+- 可复制导入：`import torch`、`import importlib`、`from pathlib import Path`。`TinyTransformerLM = importlib.import_module("04_transformer_model").TinyTransformerLM` 沿用既有导入方式。
+- `Path(__file__).with_name("tiny_transformer.pt")` 指向当前脚本同目录的检查点；两个脚本位于同一目录，使用同样表达式即可。
+- `torch.save(obj, path)` 将字典/张量写入文件；在训练循环结束后保存一次，检查点为本课程正式训练产物，后续保留。
+- `torch.load(path, map_location="cpu", weights_only=True)` 返回所保存的字典，张量放在 CPU。此处 weights_only 也支持词表这样的普通字符串/整数容器，不意味着返回值只有一个权重张量。
+- 先用保存的词表长度创建相同结构的模型，再 `model.load_state_dict(checkpoint["model_state_dict"])` 装入参数。load_state_dict 接收权重字典，不接收文件路径；默认 strict=True，保留这个默认值。
+- 然后 `model.eval()`，在 no_grad 内复用最后位置 logits/argmax/cat 的生成流程。新脚本无 optimizer/backward/训练循环，且不导入会顶层训练的 05 脚本。
+
+### 用户实现与验收
+
+1. 在现有训练脚本完成训练后保存 `tiny_transformer.pt`，字典包含 `model_state_dict` 与 `token_to_id`。
+2. 独立脚本只导入 04 模型类，从文件恢复词表和模型，打印一个权重的名称/shape 观察保存内容；不重新手填另一套 token ID。
+3. 使用同一模型分别从我/你/爱/机/器生成 4/4/3/2/1 个新字符，解码输出。输入为 long `[1,T]`，输出 logits `[1,T,6]`，最大送入长度仍为 4。
+4. 关闭训练脚本后单独运行加载脚本，五条续写与保存前一致。教师按需在内存验证相同输入 logits 的保存/加载一致性，不把一次性验证快照长期写进训练主流程。
+
+英文职责注释：
+
+```text
+Save the trained model weights and the exact token mapping.
+Rebuild the same model architecture and restore its weights.
+Generate the five continuations without running training.
+```
+
+参考：[PyTorch 保存与加载模型](https://docs.pytorch.org/tutorials/beginner/saving_loading_models.html)。
+
+## 模块 5 前半：训练样本拟合与自回归生成（固定起点已验证）
+
+文件：[05_train_and_generate.py](05_train_and_generate.py)，用户已实现 300 次更新和贪心生成。原文件保留，模型通过 importlib 导入 04 的类；04 已加入口保护，导入不再触发额外更新。
+
+### 目标、依据与预算
+
+- 目标是重复训练已有两句话，再从起始字符逐步续写，检查训练样本拟合。当前不做独立文本泛化结论；后续再补独立语料划分、验证和保存重载。
+- 原论文 §3 的自回归描述：生成时消费之前生成的 token，作为下一次预测的上下文。本课用贪心策略实现，选择当前最后位置分数最大的字符。数学上 `p(x1,...,x4|x0)=product_t p(x[t+1]|x[0:t])`，本轮 `next_id=argmax_j logits[last_position,j]`。
+- 沿用 `我爱机器人`/`你爱机器人` 和词表我=0/爱=1/机=2/器=3/人=4/你=5；输入/目标均 `[2,4]`，D=16/H=2/d_ff=64，两个 Post-LN/ReLU block，位置表长度 4、无 dropout、CPU/float32。
+- 在创建模型前设种子 42，SGD lr=0.01，初始预算 300 次更新，每 50 步打印一次本轮 loss。模型和优化器各创建一次，循环内每轮重新前向、计算 CE、backward、step，梯度在每轮开始清理。可用 `torch.set_num_threads(2)` 限制 PyTorch CPU 计算线程，便于小模型运行；不改网络含义。
+- 训练结束后对同一批数据重新前向报告最终 loss；记录实际步数和结果，300 步未达到拟合目标时根据 loss/输出诊断，不按次数自动算通过。
+
+### 生成的数据流与新接口
+
+- 将两个起始字符组成 long 张量 `[[0],[5]]`，形状 `[2,1]`。每次以整个当前前缀调用同一训练后模型，logits 为 `[2,T,6]`；取 `logits[:,-1,:]` 得 `[2,6]`，它表示读取整个前缀后预测下一个字符的分数。
+- `torch.argmax(scores, dim=-1, keepdim=True)` 返回最大分数所在的类别 ID，dtype long。输入 `[2,6]` 时输出 `[2,1]`；keepdim 保留单个 token 的序列轴。例 `torch.tensor([[0.2,1.4,-0.3]]).argmax(-1,keepdim=True)` 为 `tensor([[1]])`。softmax 不改变大小顺序，贪心可直接在 logits 上选择。
+- 用已学的 `torch.cat((prefix_ids,next_ids), dim=1)` 沿序列轴追加，前缀从 `[2,T]` 变成 `[2,T+1]`。这里沿时间轴拼 token，与先前沿特征轴拼头的目的不同。
+- 本轮生成恰好四个新字符。模型依次读取长度 1、2、3、4 的前缀，最终返回长度 5 的序列后停止，不向长度 4 的位置表喂五个 token。训练后期望两行分别解码为“我爱机器人”“你爱机器人”。
+- `model.train()` 设置训练模式；`model.eval()` 设置评估模式，主要影响 Dropout/BatchNorm 等。本模型没有这些层，因此切换模式本身不会改变数值，但训练与生成按相应模式调用。
+- `with torch.no_grad():` 关闭其内部运算的反向图记录，适合最终 loss 评估和生成。eval 设置模块模式，no_grad 控制梯度记录，职责不同。SGD 默认 step 已在 no_grad 语义下执行，04 中额外包裹 step 无害但可省。
+- 导入仍为 `math`、`torch`、`from torch import nn`、`from torch.nn import functional as F`。可用词表的反向映射，把每行生成 ID 解码并连接成字符串。新函数的参数由用户设计，可先用顺序脚本完成本轮，无需采样温度、beam search、KV cache 或滑动窗口。
+
+英文职责注释：
+
+```text
+Reuse the validated model classes and encode the training sequences.
+Create the model and optimizer once, then train for 300 updates.
+Report the initial, periodic, and final training losses.
+Start from the two prompt tokens and predict one new token at a time.
+Append greedy predictions along the sequence dimension.
+Decode and report the generated training sentences.
+```
+
+2026-12-05 实际源码核对：训练新模型 300 次后，同 batch 最终 CE=0.0476586670。教师对同一训练后模型补测，“我”/“你”均正确续写原句；用户已将生成入口改为“爱”作探查，固定生成四字得到“爱机人机人”。p(机|我爱) 约 0.954274，p(机|爱) 约 0.461377，第一步仍选“机”，后续在未直接训练的短前缀上偏离。固定起点拟合和自回归核心已验证，不把新前缀失败当作实现必然错误或独立文本泛化结论；不同起点的覆盖训练现已由用户实现并验收，见上文。辅助测试与模型仅在内存，无临时文件产物。
+
+参考：[原论文](https://papers.neurips.cc/paper_files/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf)、[argmax](https://docs.pytorch.org/docs/2.15/generated/torch.argmax.html)、[no_grad](https://docs.pytorch.org/docs/2.15/generated/torch.no_grad.html)、[Module 模式](https://docs.pytorch.org/docs/2.15/generated/torch.nn.Module.html)。
+
+## 模块 4 后半：模型封装、堆叠与一次更新（已验收一次更新）
+
+文件：[04_transformer_model.py](04_transformer_model.py)，两个类已由用户实现，核心代码保留。当前算法与 block 顺序保持不变，目标是使同一个模型对象能够被重复调用，并让优化器取得整套参数；本轮只执行一次参数更新，不写长训练循环或保存检查点。
+
+### 模型结构与接口
+
+- 用户实现两个类，建议名称为 `TransformerBlock(nn.Module)` 与 `TinyTransformerLM(nn.Module)`；构造参数由用户自行设计。不要求另外拆出 MHA 类或更多辅助函数。
+- Block 内含当前已实现的因果多头注意力、注意力输出投影、两个独立 LayerNorm 和 ReLU FFN。`forward(x)` 接收 `[B,T,16]` float32，返回同形状；不含 embedding、词表头或 loss。
+- LM 内含 token embedding `[6,16]`、position embedding `[4,16]`、两个分别创建的 Block、词表头 `Linear(16,6)`。用熟悉的 `nn.Sequential` 顺序堆叠两个 Block，各有自己的参数。`forward(input_ids)` 接收 `[B,T]` long，返回 `[B,T,6]` 原始 logits；数据编码和 CE 在模型外。
+- 两个 block 都处理全部 T 个位置，层数不会改变 token 数。沿用当前 Post-LN、ReLU、输入不额外乘 sqrt(D)、无 dropout 的选择；输出投影可沿用当前带 bias 的实现，不为封装改变核心算法。
+- 数据仍为 `我爱机器人`/`你爱机器人`，我=0/爱=1/机=2/器=3/人=4/你=5；B=2/T=4/D=16/H=2/d_ff=64，位置表最大长度 4，CPU/float32、种子 42。forward 从输入读取实际 T，可在 1–4 范围调用同一对象。
+
+### 新接口与一次更新
+
+- `nn.Module` 是模型基类。`__init__` 先调用 `super().__init__()`，再把 Linear/Embedding/LayerNorm/子 Block 保存到 `self` 属性；这些子模块的参数会被自动登记。forward 调用已有层完成数据流，不在每次调用时新建层。
+- `model(input_ids)` 调用 forward，返回其结果。同一对象的层与参数在多次调用之间保留。`model.parameters()` 返回已登记参数的迭代器，可直接交给优化器。
+- `torch.optim.SGD(model.parameters(), lr=0.01)`：本轮用无动量、无权重衰减的默认 SGD 直观理解梯度更新，是教学选择；不声称复现原论文 Adam 训练配置。更新为 `theta <- theta - 0.01 * grad(loss,theta)`。
+- `optimizer.zero_grad()` 清理旧梯度，因为 PyTorch 默认累加梯度；`loss.backward()` 计算梯度并写入参与计算的参数的 `.grad`；`optimizer.step()` 使用这些梯度修改参数。反向计算本身不更新权重。
+- 顺序为清梯度 -> 模型前向 -> CE -> backward -> step；然后用同一模型和同一批输入重新前向，打印更新前后 loss。`loss.item()` 返回 Python 数值，适合打印；反向仍对原 loss Tensor 调用。
+- 导入沿用 `math`、`torch`、`from torch import nn`、`from torch.nn import functional as F`。不添加依赖，不提前引入 ModuleList、训练框架或保存逻辑；已有 Sequential 足够本轮堆叠。
+
+英文职责注释：
+
+```text
+Define persistent layers in the constructor.
+Compute a causal Post-LN Transformer block in forward.
+Embed token IDs, apply two independent blocks, and return vocabulary logits.
+Build shifted training inputs and targets outside the model.
+Compute cross-entropy, backpropagate, and perform one SGD update.
+Recompute and report the loss on the same batch after the update.
+```
+
+2026-12-05 两个类的实际源码前向验收：已修正 Block 递归构造、位置 ID 的 batch/时间轴混淆、重复调用整组 blocks 和固定 mask 等问题。教师运行当前类定义，CPU 下 B=1/2、T=1–4 输出形状和有限值、参数登记与同一实例持久化、两个独立 block、完整 logits 因果性均通过；把相同权重接到两个官方 Post-LN TransformerEncoderLayer，logits 最大绝对差约 1.79e-7，手算 CE 一致。教师在实例化前设种子 42 得 loss=1.5537431240；用户源码当前只有类定义，未固定种子、未写数据或优化器流程，独立运行不要求此初始 loss。当前任务为继续在同一文件类定义后由用户补齐既有六字符样本、输入/标签、模型与 SGD(lr=0.01)，清梯度 -> 前向/CE -> backward -> step -> 同一模型同一 batch 新前向/CE，打印前后 loss。教师本次未反向传播或更新参数，未改用户核心源码，验证均在内存完成，无临时文件产物。
+
+2026-12-05 一次更新实际源码验收：用户已补齐六字符数据、seed=42、模型与 SGD(lr=0.01)、CE/backward/step 和同 batch 新前向。教师执行实际源文件，并仅在内存检查步前后参数与梯度，确认恰好一步、30 个参数张量梯度均有限且张量发生变化、变化符合 SGD 公式。loss 从 1.5537431240 降至 1.5141146183。输入 embedding 的“人”行本轮梯度为 0，输出词表头对应“人”的权重行梯度范数约 0.71438，可作为基于实际数据的理解检查。zero_grad 在前向之后但 backward 之前仍有效；外层 no_grad 包裹默认 SGD.step 无害但多余，进入循环后可将清梯度放每轮开始、no_grad 用于评估/生成。用户核心源码未改，检查快照未写入正式源码或磁盘，无临时文件产物。模块 4 当前样本的一次 CPU 参数更新验收通过；这不代表独立文本泛化。当前进入模块 5。
+
+参考：[Module](https://docs.pytorch.org/docs/2.15/generated/torch.nn.Module.html)、[SGD](https://docs.pytorch.org/docs/2.15/generated/torch.optim.SGD.html)、[官方优化器教学](https://docs.pytorch.org/tutorials/beginner/basics/optimization_tutorial.html)。
+
+## 模块 4 前半：Transformer block（当前样本已验收）
+
+文件：[04_transformer_block.py](04_transformer_block.py)，由用户实现的完整顺序脚本 block，原文件保留。其前向已验收，下一步转入上方模型封装与一次参数更新。
 
 ### 原文与本轮范围
 
@@ -92,7 +321,7 @@ Add the feed-forward residual and apply the second layer normalization.
 Project block outputs to vocabulary logits and compute cross-entropy.
 ```
 
-验收：明确保存 X、MHA 输出、U、FFN 输出和 Y，检查形状与有限值；词表 logits `[2,4,6]`、CE 有限且与手算一致。教师检查 LayerNorm 在最后特征轴计算、两个残差的加法对象和 Post-LN 顺序、FFN 含 ReLU 且逐位置处理、完整 logits 的因果性。尚未实现或运行本 block，不把新文件或 API 小例子算成模型训练。
+2026-12-03 实际源码验收：用户已正确实现两次残差、Post-LN、16->64->16 的 ReLU FFN 和词表输出。教师运行 CPU 前向，X/MHA/U1/U2/Y 均 `[2,4,16]` 且有限，FFN 中间层 `[2,4,64]`，logits `[2,4,6]`，CE=1.8680287599563599，与手算一致。教师将相同权重复制到官方 `TransformerEncoderLayer`，使用相同因果 mask、Post-LN、ReLU 和 dropout=0，对照 block 输出最大绝对差约 2.38e-7，完整 logits 因果性通过。源文件中 norm1/norm2 有一组被后续同名定义覆盖的冗余初始化，封装时保留一组即可；当前输出投影带 bias 有效，不要求改为无 bias。未改用户核心源码、未反向传播或更新参数，验证仅在内存完成，无临时文件产物。
 
 参考：[原论文](https://papers.neurips.cc/paper_files/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf)、[LayerNorm](https://docs.pytorch.org/docs/2.15/generated/torch.nn.LayerNorm.html)、[ReLU](https://docs.pytorch.org/docs/2.15/generated/torch.nn.ReLU.html)。
 
