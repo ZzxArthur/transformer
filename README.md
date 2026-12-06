@@ -1,8 +1,29 @@
 # Transformer 学习
 
-更新：2026-12-05。课程目录为 `/home/hatepp/SSD512/transformer`，使用独立 Conda 环境 `transformer-learning`。当前核心目标是理解并亲手实现 Transformer。先做一个能训练、生成文本的小型 decoder-only 语言模型，再补齐原始 encoder–decoder 结构。既有 VLA 练习不作为当前作业。
+更新：2026-12-06。课程目录为 `/home/hatepp/SSD512/transformer`，使用独立 Conda 环境 `transformer-learning`。当前核心目标是理解并亲手实现 Transformer。先做一个能训练、生成文本的小型 decoder-only 语言模型，再补齐原始 encoder–decoder 结构。既有 VLA 练习不作为当前作业。
 
-当前练习：[06_encoder_block.py](06_encoder_block.py)，新建空文件。模块 5 已验收用户的 3000 更新训练/验证及最优权重保存：每 50 更新评估一次，第 400 步验证 CE 最低 0.2586737275；第 3000 步 train/val CE=0.1210199371/1.0597918034，展示了当前微型数据上的过拟合。当前唯一下一步是对照原文实现双向 EncoderBlock，与相同参数的现有因果 block 比较右侧输入扰动的影响；随后学习 cross-attention 和完整 decoder。
+当前进度：[06_decoder_block.py](06_decoder_block.py) 的完整 Post-LN DecoderBlock 已于 2026-12-06 验收，CPU 同权重官方实现最大差 2.38e-7，目标因果性与 memory 依赖检查通过。当前作业为 [07_encoder_decoder_model.py](07_encoder_decoder_model.py)：已创建空文件，由用户组装完整 encoder–decoder 模型；尚未实现或验收。本模块只接通前向，之后再做成对序列训练与生成。
+
+## 模块 7：完整 encoder–decoder 模型（已布置，待用户实现）
+
+目的：将已有 EncoderBlock、DecoderBlock 连成论文图 1 的完整数据流。复用两个文件中的类，不重写注意力；新文件保持空白，核心由用户编写。建议类名 TinyTransformerSeq2Seq，构造参数由用户设计。
+
+- 当前 EncoderBlock 构造函数没有 d_model 参数且内部固定 16，因此整模型先固定 D=16、两头、FFN=64；encoder 与 decoder 各两层，层间参数独立。
+- 分别建立源/目标 token embedding、源/目标可学习位置 embedding（位置表长度均取 8），以及目标词表头 Linear(16, 6)。保留既有 token embedding 加位置表示的写法；这是小型教学配置，不宣称逐项复现论文的六层、512 维、正余弦位置和权重共享。
+- 新 API 为 nn.ModuleList(modules)：接收模块的可迭代对象，注册子模块，可遍历或索引；不自动执行层间 forward。用列表推导式逐次构造独立 block，不能用同一实例乘 N。每个 decoder 层显式接收同一份最终 encoder memory。
+- forward 接收 src_ids: LongTensor[B,S]、tgt_input_ids: LongTensor[B,T]，返回原始 logits: FloatTensor[B,T,6]。先分别加位置，再完整经过各侧堆叠；位置只在堆叠前加一次。memory: [B,S,16]，每层目标隐藏状态 [B,T,16]；不对源序列池化。
+
+教学数据（手工指定 token，不调用真实 tokenizer）：源字符表 我=0、爱=1、机=2、器=3、人=4、你=5；目标词表 <BOS>=0、I=1、you=2、love=3、robots=4、<EOS>=5。两侧 ID 属于各自词表，数值相同不代表语义相同。
+
+```text
+src_ids       = [[0,1,2,3,4], [5,1,2,3,4]]  # [2,5]
+tgt_input_ids = [[0,1,3,4],   [0,2,3,4]]    # [2,4]
+labels        = [[1,3,4,5],   [2,3,4,5]]    # [2,4]，留待下一模块算 CE
+```
+
+主程序先只运行上述前向并打印 logits.shape，期望 [2,4,6]。验收检查输出有限、两层参数独立、改变最后一个目标输入不影响前三个位置 logits，以及改变源句可影响目标 logits。随机初始化不要求预测正确。本模块尚未训练、生成或保存新权重。
+
+参考：[原论文图 1 与第 3 节](https://papers.neurips.cc/paper_files/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf)、[PyTorch ModuleList](https://docs.pytorch.org/docs/2.15/generated/torch.nn.ModuleList.html)。
 
 ## 教与学的分工
 
@@ -60,9 +81,114 @@ cd /home/hatepp/SSD512/transformer
 
 不按时间自动通过。先用 CPU 和小模型，进入实际训练时根据机器资源决定规模；不在准备阶段承诺训练时长或文本质量。
 
-## 当前模块 6：双向 EncoderBlock 与因果 block 对照
+## 模块 6：完整 Post-LN DecoderBlock（已验收）
 
-新文件：[06_encoder_block.py](06_encoder_block.py)，已创建为空文件；用户实现核心。已完成小型 decoder-only LM 的注意力、多头、位置、Post-LN block、参数更新、源句生成、训练/验证和保存/加载，当前回到原始 encoder–decoder 架构。先理解完整源句如何经 encoder 变成 memory，再学习 decoder 如何用 cross-attention 读取 memory。
+文件：[06_decoder_block.py](06_decoder_block.py)，用户已实现完整三子层核心。2026-12-06教师检查确认因果self-attention→cross-attention→FFN、三次残差分别加X/U1/U2、三个独立LayerNorm正确；CrossAttention作为子模块登记并正确解包，最终只返回Y。教师仅修正两行：nn.sequential改为nn.Sequential，使FFN可实例化；CrossAttention()改为CrossAttention(d_model=d_model)，使非默认维度传递一致。未重写用户核心，不加整体AI标签。
+
+修正后实际CPU验证输出[2,3,16]有限；同权重官方TransformerDecoderLayer配Post-LN、ReLU、dropout0、相同因果mask，最大输出差2.384e-7。只改最后目标位置单特征，Y各位置最大变化[0,0,.8661016]；改最后memory源位置单特征，变化约[.0248971,.0304265,.0373820]，目标因果性与源依赖通过。d_model=32输出[2,3,32]有限，验证子模块维度传递修复。检查均在内存，未训练、保存临时文件或覆盖正式权重。用户当前文件仅定义类，扰动/官方对照为教师验证，不算用户编写测试。
+
+本模块前向验收通过。下一步组装完整encoder–decoder，包含源/目标embedding与位置、encoder/decoder堆叠、输出词表头；新练习尚未创建，先在下次教学说明全链路与新API后再由用户实现。下方保留本模块教学接口与验收任务。
+
+### 原文、算法与职责
+
+对应原文§3.1、§3.2.3与图1右半部分，沿用Post-LN与ReLU。设X为目标侧隐藏状态、M为完整源memory：
+
+1. U1=LN1(X+MaskedMHA(X))：目标因果self-attention，从已知目标前缀汇总信息。
+2. C,A_cross=CrossAttention(U1,M)；U2=LN2(U1+C)：以U1投影Q，以encoder memory投影K/V，读取完整源信息。
+3. Y=LN3(U2+FFN(U2))：FFN为16→64→16+ReLU，逐目标位置处理。
+
+三次残差各自加回该子层的输入，即X/U1/U2；三个LayerNorm独立，均归一化最后16维。两个注意力子层的投影参数独立。self-attention有目标T×T下三角mask，cross-attention本轮源完整无padding，无三角mask。memory不会作为新的目标序列替代U1；CrossAttention的输出仍按目标长度组织。
+
+已有04 TransformerBlock包含self-attention和FFN两个子层，不能直接将整个旧block当作第一子层再接cross/FFN，否则会把FFN放到cross之前并重复。本轮在新DecoderBlock中复用04从QKV至attention_projection的因果注意力代码，重新按上述三子层顺序组织。现成CrossAttention作为self属性登记并调用，内部返回(C,A)时解包取C参与残差；DecoderBlock本轮仅返回Y张量，保持明确的后续堆叠接口。
+
+### 数据、shape与实现
+
+- CPU两线程、seed42；D16/H2/head_dim8，FFN隐藏64；无dropout、无padding、无训练。
+- X=torch.randn(2,3,16)，memory=torch.randn(2,5,16)，分别代表已带位置表示的目标输入与encoder输出。本轮用随机张量检验接口，不构造token ID/词表、不计算CE，不把随机前向当作翻译能力。
+- 目标self-attention Q/K/V均[2,2,3,8]，self权重[2,2,3,3]；cross权重[2,2,3,5]；U1/U2/Y均[2,3,16]。
+- __init__登记目标self-attention的三个独立Linear16→16（bias=False）、self输出投影、已有CrossAttention(d_model=16)、三个独立LN16、一个FFN16→64→16（ReLU）。所有层创建一次，在forward调用，不在forward新建层。
+- 模型接收X和memory两份输入；方法参数命名由用户设计。保留CrossAttention原返回(C,A)的接口，DecoderBlock最终只返回Y，不改旧04类或06_cross_attention.py接口。
+- 可复制导入为math、importlib、torch、torch.nn as nn、torch.nn.functional as F；CrossAttention=importlib.import_module("06_cross_attention").CrossAttention。
+
+### 整个模块的验收
+
+1. 实现DecoderBlock并在main保护内用固定随机输入前向，输出Y[2,3,16]且有限。
+2. eval/no_grad用同一模型与同一memory，将最后目标位置一个特征加1；前两个目标输出应保持不变，说明接入cross/FFN后因果性仍成立。
+3. 保持目标输入，将最后源memory位置一个特征加1；三个目标输出均有机会变化，本随机样例通常会变，说明decoder确实使用源信息。
+4. 代码顺序、三次独立归一化、残差来源与cross解包正确。教师必要时以同权重官方TransformerDecoderLayer（Post-LN、dropout0、ReLU、相同mask）作前向对照，临时检查只在内存。
+
+英文职责注释：
+
+```text
+Apply causal self-attention to the target hidden states.
+Read encoder memory with cross-attention.
+Apply one residual connection and LayerNorm after each sublayer.
+Apply the feed-forward network and return target hidden states.
+Verify target causality and dependence on source memory.
+```
+
+参考：[原论文§3.1、§3.2.3与图1](https://papers.neurips.cc/paper_files/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf)。用户DecoderBlock已实现并经教师局部修正后验收，历史任务保留。
+
+## 模块 6：多头 CrossAttention 子层（已验收）
+
+文件：[06_cross_attention.py](06_cross_attention.py)，用户已完成Q来自decoder、K/V来自memory、按不同长度拆头、除sqrt(head_dim)、softmax、合并头与输出投影。2026-12-06实际源码CPU验证C[2,3,16]、A[2,2,3,5]有限，行和为1（浮点误差约1.2e-7），同权重官方SDPA后接同一输出投影最大差5.96e-8。
+
+用户主程序打印形状、首样本首头矩阵与行和；教师另在内存补做扰动：仅改最后目标位置单特征，C每位置最大变化[0,0,.0232984]，前两个A行也严格不变；改最后memory源位置单特征，C三位置变化约[.0287709,.0276646,.0237368]。这是教师计算验证，不宣称用户已把两项实验写进源码。无反向、训练、临时磁盘产物或用户核心修改。完整cross子层前向验收通过，现进入上方DecoderBlock。
+
+### 全链路位置与原文
+
+已有 encoder 把完整源句编码为 memory；已有因果 block 能表示目标前缀。本轮实现 decoder 读取 memory 的 cross-attention 子层，后续再把因果self-attention、cross-attention、FFN及三次Post-LN残差组成完整decoder block。对应原文§3.1、§3.2.3与图1：Q来自decoder当前隐藏状态，K/V来自encoder输出。
+
+例如翻译时，目标侧当前位置用Q检索源句各位置的K，并按匹配权重汇总源句的V。与self-attention不同，查询位置和被读取位置可以来自两条不同长度的序列。
+
+### 原理与形状
+
+设decoder_hidden为U[B,T,16]，memory为M[B,S,16]，本轮B=2、T=3、S=5，H=2、head_dim=8。Q=U W_Q；K=M W_K；V=M W_V。三个独立Linear(16,16,bias=False)后，Q按T拆头，K/V按S拆头，得到Q[2,2,3,8]、K/V[2,2,5,8]。
+
+每个样本每头的A=softmax(Q_h K_h^T/sqrt(8),dim=-1)，形状[3,5]。行是目标查询位置，列是源句被读取位置；对最后一维的五个源位置归一化。完整scores/A为[2,2,3,5]，A@V为[2,2,3,8]；换轴并合并各头得[2,3,16]，再经独立Linear(16,16)输出投影得到C[2,3,16]。输出长度跟随查询T，不跟随memory长度S。
+
+本轮源句已完整给定、无padding，cross-attention不加下三角mask；目标侧未来信息由前面的因果self-attention阻断，cross-attention每一目标行只是独立检索完整源memory。self-attention的n×n是查询与被查询位置来自同一序列的特例，cross权重一般为T×S。
+
+### 实现、输入与验收
+
+- 类名建议CrossAttention，输入两份float32张量decoder_hidden[2,3,16]和memory[2,5,16]，返回C[2,3,16]与A[2,2,3,5]。两个输入参数的名字与构造配置由用户设计。
+- CPU两线程、seed42；直接使用torch.randn(2,3,16)/torch.randn(2,5,16)作接口输入，分别代表decoder隐藏状态及encoder输出，不表示已训练语义或翻译结果。
+- __init__登记Q/K/V三个投影与输出投影；forward中调用这些固定层，Q只投影decoder_hidden，K/V只投影memory。各头维度8，分数除sqrt(8)，softmax最后一维，合并头恢复目标长度3。
+- 本文件只实现完整cross-attention子层（含输出投影）；残差、LayerNorm与FFN在下一个decoder block模块接入，不从EncoderBlock复制整个forward后只换输入。
+- 打印两输入、输出及A形状、一头完整3×5注意力和每行之和（应为三个1），检查有限值。已知源句无padding，不加任何三角mask。
+- 同一模型eval/no_grad下做两项受控实验：①只改decoder_hidden最后位置一个特征，Q只有最后目标行改变，C和A前两个目标位置应不变；②保持decoder_hidden，改变memory最后源位置一个特征，所有目标位置都有机会受影响，本随机样例通常都改变。用clone留住原输入；无需保存测试脚本、权重或输出文件。
+- 这是前向实现与信息流验收，不训练、不要求语义对齐，也不把随机attention当成已学到词义。
+
+可复制导入：
+
+```python
+import math
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+```
+
+英文职责注释：
+
+```text
+Project queries from decoder states and keys/values from encoder memory.
+Split heads using the target and source lengths separately.
+Attend over every source position for each target query.
+Merge heads and project the retrieved information.
+Compare the effects of changing queries and changing memory.
+```
+
+参考：[原论文§3.1、§3.2.3与图1](https://papers.neurips.cc/paper_files/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf)。用户CrossAttention核心已完成，教师在内存完成两项扰动对照并验收；历史完整任务保留。
+
+## 模块 6 前半：双向 EncoderBlock 与因果 block 对照（已验收）
+
+文件：[06_encoder_block.py](06_encoder_block.py)，用户已实现核心和对照。2026-12-06 教师执行实际源码并在内存补测Y：两类block参数名称和值完全一致，Y [2,4,16]、A [2,2,4,4]、有限值与每行和为1通过。最后位置第0特征加1后，encoder各位置Y最大绝对变化约[0.0489275,0.0688151,0.0959520,0.6897712]，因果block为[0,0,0,0.6897712]；对应A各行变化encoder约[0.0291835,0.0166978,0.0133429,0.0268318]、因果[0,0,0,0.0268318]。encoder上三角允许非零，因果上三角严格为0。用户打印的是A，教师补测确认Y也满足预期。此为随机初始化前向及可见性验证，未训练、未保存权重或临时文件。
+
+2026-12-06 接口修复复验：用户已将04 TransformerBlock和06 EncoderBlock均恢复为仅返回Y，06移除了顶层对照代码、可直接导入。教师用当前类在内存复制参数并做末位置扰动，因果前三位严格不变，encoder首位变化约0.0507913；此次随机初始化顺序与上次不同，不要求变化幅度相同。TinyTransformerLM当前前向返回[2,4,9]有限logits；tiny_transformer.pt与tiny_transformer_validation_best.pt当前键名均已使用multi，严格load_state_dict成功，恢复前向分别为[1,4,6]/[1,4,9]，先前键名/返回值问题已解除。本轮只读验证，未重训、迁移或覆盖用户正式检查点，无临时文件。后续保持多头投影属性名multi，勿凭旧历史记录改回muti。
+
+此前已验证的A行和/可见性保留为历史证据，当前简化后的EncoderBlock接口仅返回Y，不要求为了观察A再次改动已被其他模块依赖的默认返回值。
+
+已完成小型 decoder-only LM 的注意力、多头、位置、Post-LN block、参数更新、源句生成、训练/验证和保存/加载，当前回到原始 encoder–decoder 架构。先理解完整源句如何经 encoder 变成 memory，再学习 decoder 如何用 cross-attention 读取 memory。
 
 ### 原文与目的
 
@@ -107,7 +233,7 @@ Copy the causal block weights for a controlled comparison.
 Compare the first output before and after changing the last input.
 ```
 
-参考：[原论文 §3.1、§3.2.3 与图 1](https://papers.neurips.cc/paper_files/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf)。新练习仍为空，不计用户实现或验收。
+参考：[原论文 §3.1、§3.2.3 与图 1](https://papers.neurips.cc/paper_files/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf)。本轮双向/因果block及返回接口/当前权重加载已验收，现进入上方cross-attention练习。
 
 ## 模块 5：训练集、验证集与最优检查点（已验收）
 

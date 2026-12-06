@@ -32,10 +32,10 @@ for start in range(len(all_ids[0]) - 1):
     input_batch.append(all_ids[:, start:-1])
     target_batch.append(all_ids[:, start + 1:])
 
-model = TinyTransformerLM(vocab_size=len(token_to_id))
+model = TinyTransformerLM(vocab_size=len(token_to_id), d_model=256)
 optimizer = torch.optim.SGD(model.parameters(), lr=0.01)
 
-for step in range(300):
+for step in range(1000):
     optimizer.zero_grad()
     batch_loss = 0
     for input_ids, target_ids in zip(input_batch, target_batch):
@@ -102,3 +102,43 @@ with torch.no_grad():
 
 accuracy = (correct_count / len(eval_pairs)) * 100
 print(f"\n总结：共测试 {len(eval_pairs)} 个起始字，完全匹配 {correct_count} 个，准确率: {accuracy:.1f}%")
+# Step 0, Loss: 1.5512
+# Step 50, Loss: 0.1327
+# Step 100, Loss: 0.0474
+# Step 150, Loss: 0.0269
+# Step 200, Loss: 0.0183
+# Step 250, Loss: 0.0136
+# Step 300, Loss: 0.0108
+# Step 350, Loss: 0.0089
+# Step 400, Loss: 0.0075
+# Step 450, Loss: 0.0065
+# Step 500, Loss: 0.0057
+# Step 550, Loss: 0.0051
+# Step 600, Loss: 0.0046
+# Step 650, Loss: 0.0042
+# Step 700, Loss: 0.0038
+# Step 750, Loss: 0.0035
+# Step 800, Loss: 0.0033
+# Step 850, Loss: 0.0030
+# Step 900, Loss: 0.0028
+# Step 950, Loss: 0.0027
+# Step 0, Loss: 1.5560
+# Step 50, Loss: 0.1343
+# Step 100, Loss: 0.0476
+# Step 150, Loss: 0.0270
+# Step 200, Loss: 0.0183
+# Step 250, Loss: 0.0137
+# Step 300, Loss: 0.0108
+# Step 350, Loss: 0.0089
+# Step 400, Loss: 0.0076
+# Step 450, Loss: 0.0065
+# Step 500, Loss: 0.0058
+# Step 550, Loss: 0.0051
+# Step 600, Loss: 0.0046
+# Step 650, Loss: 0.0042
+# Step 700, Loss: 0.0038
+# Step 750, Loss: 0.0035
+# Step 800, Loss: 0.0033
+# Step 850, Loss: 0.0030
+# Step 900, Loss: 0.0028
+# Step 950, Loss: 0.0027

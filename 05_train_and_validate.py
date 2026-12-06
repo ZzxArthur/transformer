@@ -44,7 +44,7 @@ val_target_ids = val_batch_ids[:, 1:]
 model_module = importlib.import_module("04_transformer_model")
 TinyTransformerLM = model_module.TinyTransformerLM
 
-model = TinyTransformerLM(vocab_size=vocab_size)
+model = TinyTransformerLM(vocab_size=vocab_size, d_model=16)
 optimizer = torch.optim.SGD(model.parameters(), lr=0.01)
 
 best_val_loss = float('inf')

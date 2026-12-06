@@ -58,8 +58,9 @@ allowed = torch.ones(
 S = S.masked_fill(~allowed, float('-inf'))
 
 
-attension = nn.functional.softmax(S, dim=-1) @ V # [B,H,T,8]
-merge_attention = attension.transpose(1, 2)
+attention = nn.functional.softmax(S, dim=-1) @ V # [B,H,T,8]
+print(attention.shape)
+merge_attention = attention.transpose(1, 2)
 muti_attension_head = merge_attention.reshape(B, T, D)
 
 attension_projected = nn.Linear(in_features=D, out_features=16)

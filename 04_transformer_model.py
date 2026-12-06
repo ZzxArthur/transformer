@@ -5,22 +5,23 @@ import torch.nn.functional as F
 
 
 class TransformerBlock(nn.Module):
-    def __init__(self):
+    def __init__(self, d_model=16):
         super().__init__()
 
-        self.muti_Qhead_projected = nn.Linear(16, 16, bias=False)
-        self.muti_Khead_projected = nn.Linear(16, 16, bias=False)
-        self.muti_Vhead_projected = nn.Linear(16, 16, bias=False)
-        self.attention_projected = nn.Linear(16, 16)
+        self.multi_Qhead_projected = nn.Linear(d_model, d_model, bias=False)
+        self.multi_Khead_projected = nn.Linear(d_model, d_model, bias=False)
+        self.multi_Vhead_projected = nn.Linear(d_model, d_model, bias=False)
 
-        self.norm1 = nn.LayerNorm(16)
-        self.norm2 = nn.LayerNorm(16)
+        self.norm1 = nn.LayerNorm(d_model)
+        self.norm2 = nn.LayerNorm(d_model)
         self.FFN = nn.Sequential(
-            nn.Linear(16, 64),
+            nn.Linear(d_model, 4 * d_model),
             nn.ReLU(),
 
-            nn.Linear(64, 16)
+            nn.Linear(4 * d_model, d_model)
         )
+
+        self.attention_projected = nn.Linear(d_model, d_model)
 
     def forward(self, x):
 
@@ -28,24 +29,25 @@ class TransformerBlock(nn.Module):
         H = 2
         head_dim = D // H
 
-        muti_Q_projection = self.muti_Qhead_projected(x)
-        Q_projection = muti_Q_projection.reshape(B, T, H, head_dim)
+        multi_Q_projection = self.multi_Qhead_projected(x)
+        Q_projection = multi_Q_projection.reshape(B, T, H, head_dim)
         Q = Q_projection.transpose(1, 2)
 
-        muti_K_projection = self.muti_Khead_projected(x)
-        K_projection = muti_K_projection.reshape(B, T, H, head_dim)
+        multi_K_projection = self.multi_Khead_projected(x)
+        K_projection = multi_K_projection.reshape(B, T, H, head_dim)
         K = K_projection.transpose(1, 2)
 
-        muti_V_projection = self.muti_Vhead_projected(x)
-        V_projection = muti_V_projection.reshape(B, T, H, head_dim)
+        multi_V_projection = self.multi_Vhead_projected(x)
+        V_projection = multi_V_projection.reshape(B, T, H, head_dim)
         V = V_projection.transpose(1, 2)
 
         S = Q @ K.transpose(2, 3) / math.sqrt(head_dim)
+        # S = Q @ K.transpose(2, 3)
         allowed = torch.ones(T, T, dtype=torch.bool, device=x.device).tril()
         S = S.masked_fill(~allowed, float('-inf'))
-
-        muti_head_attention = F.softmax(S, dim=-1) @ V
-        attention = muti_head_attention.transpose(1, 2).reshape(B, T, D)
+        A = F.softmax(S, dim=-1)
+        multi_head_attention = A @ V
+        attention = multi_head_attention.transpose(1, 2).reshape(B, T, D)
         attention_projection = self.attention_projected(attention)
 
         U1 = self.norm1(x + attention_projection)
@@ -55,19 +57,18 @@ class TransformerBlock(nn.Module):
 
 
 class TinyTransformerLM(nn.Module):
-    def __init__(self, vocab_size):
+    def __init__(self, vocab_size, d_model=16):
         super().__init__()
 
         self.vocab_size = vocab_size
 
-        self.input_embedding = nn.Embedding(vocab_size, 16)
-        self.position_embedding = nn.Embedding(4, 16)
-
-        self.logits_projected = nn.Linear(16, vocab_size)
+        self.input_embedding = nn.Embedding(vocab_size, d_model)
+        self.position_embedding = nn.Embedding(4, d_model)
+        self.logits_projected = nn.Linear(d_model, vocab_size)
 
         self.blocks = nn.Sequential(
-            TransformerBlock(),
-            TransformerBlock(),
+            TransformerBlock(d_model),
+            TransformerBlock(d_model),
         )
 
     def forward(self, input_ids):
