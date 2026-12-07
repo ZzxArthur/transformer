@@ -62,4 +62,12 @@
 
 2026-12-06 用户理解 N 层顺序连接后要求下一步。已创建空文件 07_encoder_decoder_model.py，并布置完整 encoder–decoder 前向组装；当前唯一下一步为用户实现、教师检查该模型。固定 D16（现有 EncoderBlock() 无维度构造参数）、两头、encoder/decoder 各两层，分别建立源/目标 token 与可学习位置表（max_len8）、目标词表头。先教 ModuleList 的子模块注册、独立实例和显式循环；每个 decoder 层接收同一最终 encoder memory。数据为中文字符源 [2,5]、英语词级目标输入 [2,4]，各自词表六项，输出原始 logits [2,4,6]；映射与标签见 README 模块7。暂只前向，不要求随机模型预测正确；完成后检查有限值、参数独立、目标因果性及源依赖，再做成对训练/生成。空文件尚未实现或验收，保持 04/05/06 和正式检查点，不自动重训。
 
+2026-12-07 当前状态更新（覆盖上段待实现状态）：用户已完成 TinyTransformerSeq2Seq，并已自行去掉 forward 末尾 softmax，主程序单独展示概率。此前 CPU 因果性、源依赖、参数独立和注册检查通过；本次实际 logits [2,4,6] 有限，种子42的 CE=2.1045258，backward 后所有参数梯度有限，各主要分支梯度均非零。前向与输出接口验收通过；未做参数更新或保存权重。已建空文件 08_seq2seq_train_and_generate.py，当前唯一下一步为用户实现配对训练与 BOS→EOS 逐词生成。完整任务见 README 模块8：两条中文源完整保留 [2,5]，英文完整目标 [BOS,I/you,love,robots,EOS] 只在目标侧错位成输入/labels [2,4]；logits 展平 [8,6]、labels [8] 算 CE。继续熟悉的 SGD，建议 lr0.1/1000次更新为待验证起点。生成逐条处理源 [1,5]、目标从 [[BOS]] 开始，最多6个新 token，遇 EOS 停，不读取答案。目标 loss<0.05 且两条训练源均自主生成正确才作该样本拟合验收；不宣称翻译泛化。空文件尚未实现，教师未改用户核心，无临时磁盘产物。
+
+2026-12-07 模块8最终状态：用户已自行修复冗余CE、两句生成遍历及长度上限，教师只补5行训练后最终loss辅助输出。实际最新源码1000次CPU更新、lr0.01，final_loss=0.01643326，两句均由主程序正确自主生成到EOS。模块8当前样本验收通过；未保存权重，无临时文件。当前唯一作业为新建的空文件09_padding_and_loss.py：先独立实现通用的带padding注意力函数（已拆头QKV、key_valid、causal，返回context和A）以及ignore_index=6的目标CE，下一模块才集成回完整模型。数据/接口见README模块9，源“我爱机器人/你”补成[2,5]，目标错位[2,4]、有效标签6。B2/H2/Dh8，分别验证encoder self、decoder causal self、cross；key_valid True表示有效，mask遮PAD的key列，目标self另外加causal。PAD query不强制清零，PAD标签在CE忽略。新练习尚未实现或验收，不改旧模型成7类、不自动重训。
+
+2026-12-07 模块9最新进度：用户已修正乘法遮挡，当前源补PAD/有效表和encoder padding通过实际CPU检查；C/A有限、PAD列0、行和1，修改PAD源K/V后输出变化0，官方SDPA差2.384e-7。教师补查同函数cross形状与官方对照通过（差3.576e-7），用户尚只写encoder调用。当前唯一下一步为同文件补完整目标侧：先给目标BOS I love robots EOS / BOS you EOS PAD PAD，补齐后错位，得到输入有效表；函数增加默认关闭的因果开关，decoder self将padding与下三角规则交集，cross用目标Q/源KV/源有效表且关闭因果；随机logits[2,4,7]以ignore_index=6计算CE，reduction=none验证两PAD标签为0、均值除以有效标签6。先解释数据来源与目的再接口，用户已指出直接跳到随机QKV会脱节；不一次只布置一两行，不重复问答。尚未实现目标侧、未改核心、未训练或产生临时文件。
+
+2026-12-07 模块9最终检查（覆盖上一段目标侧待实现状态）：用户已写三种attention调用和ignore_index逐位置CE，实际CPU形状/有限值/禁用权重0/行和1/官方SDPA对照通过，最大差2.384e-7、1.192e-7、3.576e-7。六个有效标签，教师补查mean=2.8569155等于sum/6（直接八项mean为2.1426868），PAD标签对应整行logits梯度0。用户只打印逐位置loss，mean/梯度测试由教师内存完成；独立计算当前样本验收通过，尚无完整模型PAD集成或训练。下一模块准备集成mask、7类embedding/词表头与ignore_index；本轮先报告检查，并围绕逐位置loss提出一个均值分母问题检验理解，不连续问答。尚未建下一文件，不改核心，无临时产物。
+
 缩放教学保留的注意点：原文 Tensor2Tensor 初始化 std=1/sqrt(D) 与 PyTorch 默认 std=1 不同，不能声称默认 Embedding 乘 sqrt(D) 必然平衡正弦或位置表幅值。本课保留固定缩放，最终形状目标见 README，核心由用户写。

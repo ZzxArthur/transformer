@@ -49,7 +49,9 @@ class DecoderBlock(nn.Module):
         S = Q @ K.transpose(2, 3) / math.sqrt(head_dim)
         # S = Q @ K.transpose(2, 3)
         allowed = torch.ones(T, T, dtype=torch.bool, device=x.device).tril()
+
         S = S.masked_fill(~allowed, float('-inf'))
+
         A = F.softmax(S, dim=-1)
         multi_head_attention = A @ V
         attention = multi_head_attention.transpose(1, 2).reshape(B, T, D)

@@ -1,12 +1,49 @@
 # Transformer 学习
 
-更新：2026-12-06。课程目录为 `/home/hatepp/SSD512/transformer`，使用独立 Conda 环境 `transformer-learning`。当前核心目标是理解并亲手实现 Transformer。先做一个能训练、生成文本的小型 decoder-only 语言模型，再补齐原始 encoder–decoder 结构。既有 VLA 练习不作为当前作业。
+更新：2026-12-07。课程目录为 `/home/hatepp/SSD512/transformer`，使用独立 Conda 环境 `transformer-learning`。当前核心目标是理解并亲手实现 Transformer。先做一个能训练、生成文本的小型 decoder-only 语言模型，再补齐原始 encoder–decoder 结构。既有 VLA 练习不作为当前作业。
 
-当前进度：[06_decoder_block.py](06_decoder_block.py) 的完整 Post-LN DecoderBlock 已于 2026-12-06 验收，CPU 同权重官方实现最大差 2.38e-7，目标因果性与 memory 依赖检查通过。当前作业为 [07_encoder_decoder_model.py](07_encoder_decoder_model.py)：已创建空文件，由用户组装完整 encoder–decoder 模型；尚未实现或验收。本模块只接通前向，之后再做成对序列训练与生成。
+当前进度：模块8两条训练样本的拟合与自主生成已验收。模块9的 [09_padding_and_loss.py](09_padding_and_loss.py) 已由用户完成encoder/decoder/cross三个调用、padding与causal mask、ignore_index逐位置CE，当前独立计算样本验收通过。尚未接入完整模型或做带PAD训练。下一模块为把mask、7类词表和有效标签loss接回完整encoder–decoder；布置前结合当前逐位置loss确认平均值应按有效标签数计算。尚未新建下一练习文件。
 
-## 模块 7：完整 encoder–decoder 模型（已布置，待用户实现）
+## 模块 9：padding、三种注意力遮挡与目标 loss（独立计算当前样本已验收）
 
-目的：将已有 EncoderBlock、DecoderBlock 连成论文图 1 的完整数据流。复用两个文件中的类，不重写注意力；新文件保持空白，核心由用户编写。建议类名 TinyTransformerSeq2Seq，构造参数由用户设计。
+目的：支持同一个batch中不同长度的序列。当前先在独立计算模块验证key padding与causal mask的组合、以及loss忽略PAD；使用随机已拆头Q/K/V，不重写完整模型、位置表、投影层或训练循环。下一模块再将验收后的计算接入已有encoder–decoder。
+
+2026-12-07 早期检查（当时仅encoder）：用户将乘法mask改为masked_fill后，源补PAD、有效表和encoder padding通过；改变被屏蔽源K/V不影响输出，官方SDPA差2.384e-7。随后用户补目标数据、因果开关、cross调用与逐位置CE。
+
+2026-12-07 最新检查：教师实际执行最新源码，encoder/decoder/cross的C/A形状、有限值、PAD列0、目标未来权重0、行和1均通过，官方SDPA差分别为2.384e-7、1.192e-7、3.576e-7。逐位置CE为[[3.7983232,0.9971488,3.6052637,2.4473281],[3.5918028,2.7016268,0,0]]，六个有效标签。教师补查默认ignore_index mean=2.8569155，与逐位置sum/6一致；直接8项mean=2.1426868。另用临时logits反向确认PAD标签对应整行梯度0。用户源码目前只打印逐位置CE，mean比较和梯度检查由教师在内存完成。独立计算当前样本验收通过，未改用户核心、未训练模型或创建临时产物。推进前围绕此结果确认有效标签数量与mean分母，再讲完整模型集成。
+
+数据：两对样本为“我爱机器人→I love robots”和“你→you”。保留原有两侧词表ID，新增PAD=6（EOS仍为5）；源src_ids=[[0,1,2,3,4],[5,6,6,6,6]]为[2,5]，完整目标target_full_ids=[[0,1,3,4,5],[0,2,5,6,6]]为[2,5]。目标错位后输入[2,4]、labels[2,4]，有效标签总数6。
+
+- 用户写一个复用的注意力函数，参数由用户设计。职责：接收Q[B,H,Lq,Dh]、K/V[B,H,Lk,Dh]、key_valid BoolTensor[B,Lk]与是否因果的标志，计算缩放点积、mask、softmax、AV；返回context[B,H,Lq,Dh]与A[B,H,Lq,Lk]。本课自定义key_valid的True表示有效可读取。
+- key_valid=对应输入IDs!=6，新增轴成为[B,1,1,Lk]，广播到注意力分数的batch/head/query维度。encoder self与cross使用源key_valid，decoder self使用目标输入key_valid并与下三角allowed取交集。不能给cross套目标下三角。
+- 固定B2、H2、Dh8；源Q/K/V各[2,2,5,8]，目标Q/K/V各[2,2,4,8]，种子42、CPU。分别调用同一函数验证encoder self（源QKV，非因果）、decoder self（目标QKV，因果）、cross（目标Q、源KV，非因果）。A预期形状分别[2,2,5,5]、[2,2,4,4]、[2,2,4,5]。
+- 注意力只屏蔽PAD所在的key列，不要求PAD query整行归零；本数据每个query始终有至少一个有效key，因此所有A行和仍为1且有限。验收PAD列权重0、目标未来权重0；修改被屏蔽K/V时，真实query输出保持不变。
+- 新API参数：F.cross_entropy(...,ignore_index=6)忽略标签等于PAD的位置，默认均值只除以有效标签数6；reduction='none'返回展平后的逐位置loss[8]，恢复[2,4]后，两个PAD标签位置应为0。使用随机logits[2,4,7]，原始分数输入CE；比较默认mean和逐位置loss求和/6。
+
+本文件核心由用户实现，当前独立计算样本已验收。不要将含PAD=6的输入直接送入尚为6类的旧模型；当前验证使用独立随机Q/K/V和7类logits，尚未集成或训练完整带PAD模型。参考：[官方注意力mask](https://docs.pytorch.org/docs/2.15/generated/torch.nn.functional.scaled_dot_product_attention.html)、[CE的ignore_index与reduction](https://docs.pytorch.org/docs/2.15/generated/torch.nn.CrossEntropyLoss.html)。
+
+## 模块 8：配对序列训练与生成（当前两条训练样本已验收）
+
+目标：在整条中文源句条件下，根据英文前缀预测下一个目标 token；将整个 encoder–decoder 的参数一起训练，再从 BOS 自回归生成至 EOS。沿用已有 SGD、CE、reshape、argmax、cat、eval/no_grad，不引入新框架。核心训练与生成由用户写，脚本主流程保持直接可读，参考 05_train_and_generate.py。
+
+- 导入 07_encoder_decoder_model.TinyTransformerSeq2Seq；固定 CPU、种子42，建议 SGD(lr=0.1)、全量两样本每步更新、先运行1000次更新，每100次打印 loss，最后打印更新后的 loss。这是教学起点，不是已验证的收敛保证或原论文优化器配置；若未达到验收要求，先检查代码和结果再调整。
+- 源数据 src_ids=[[0,1,2,3,4],[5,1,2,3,4]]，保持完整 [2,5]；完整目标 target_full_ids=[[0,1,3,4,5],[0,2,3,4,5]]，即 BOS I/you love robots EOS。两侧词表映射见模块7。
+- 只在目标侧错位：target_full_ids[:,:-1] 为目标输入 [2,4]，target_full_ids[:,1:] 为 labels [2,4]。model(src_ids,tgt_input_ids) 返回 [2,4,6]，展平 logits 为 [8,6]，labels 为 [8]，计算 CE。
+- 每次更新顺序：清梯度、前向、CE、backward、optimizer.step；一个目标 loss 通过 cross-attention 的 memory 路径更新 encoder，不另设 encoder loss。
+- 生成时分别处理每条源句，保持源张量 [1,5]；目标前缀初始化为 [[0]] 即 BOS。model.eval() 与 no_grad 下，每步将该源句和当前目标前缀送入模型，取最后位置 logits 的 argmax，拼到目标前缀；生成 EOS=5 后停止，最多新增6个 token。生成过程不读取 target_full_ids 或 labels。
+- 验收目标：loss 明显下降，先争取低于0.05，并且只给源句和 BOS 时，两条源分别生成 BOS I love robots EOS 与 BOS you love robots EOS；同时打印生成 ID 与目标词表解码文本。若没达到，报告实际结果，不自动判定通过。这里只拟合两条训练样本，不能据此声称翻译泛化。
+
+2026-12-07 实际运行记录：教师通过 runpy 执行用户当前源文件，CPU 两线程、源码种子42、SGD(lr=0.01)、1000 次更新。第100次 loss=0.5007221，第1000次脚本打印0.01646074；训练后重新前向的全量 loss=0.01643326，真实前缀下预测 [[1,3,4,5],[2,3,4,5]]。用户主程序只生成第二句，正确得到 BOS you love robots EOS；教师对同一模型补查两句，分别得到 [0,1,3,4,5] 和 [0,2,3,4,5]。这里区分用户脚本的一句生成与教师补查，不能写成用户已经实现两句遍历。
+
+2026-12-07 整理后验收：用户已删除冗余CE，保留整批源输入并逐条生成、打印两句，while前缀长度上限已改为7。教师只补了model.eval()之后的最终loss前向/CE/打印，共5行辅助输出，未改核心训练与生成。再次执行最新实际源码：final_loss=0.01643326，两句由用户主程序分别正确输出BOS I love robots EOS与BOS you love robots EOS。学习率0.01保留，模块8当前样本训练/生成验收通过；只是两条训练样本拟合。权重仅在内存，无新增测试脚本、模型、日志或缓存。下一步为模块9。
+
+参考：[原论文第3节及3.1节](https://papers.neurips.cc/paper_files/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf)、[CrossEntropyLoss](https://docs.pytorch.org/docs/2.15/generated/torch.nn.CrossEntropyLoss.html)。
+
+## 模块 7：完整 encoder–decoder 模型（当前样本前向与输出接口已验收）
+
+目的：将已有 EncoderBlock、DecoderBlock 连成论文图 1 的完整数据流。复用两个文件中的类，不重写注意力；最初创建空文件，现由用户完成核心类 TinyTransformerSeq2Seq。
+
+2026-12-07 第一轮检查：种子42、CPU、eval、无梯度，返回值当时经 softmax，每位置之和约1。改首样本末目标 token 时四位置最大变化 [0,0,0,0.1081003]；改首样本末源 token 时变化约 [0.0119303,0.0300458,0.0328561,0.0373652]。两侧相邻层的参数存储独立，decoder 第二层出现在 state_dict。只发现输出接口问题，随后由用户移除 forward 末尾 softmax，并在主程序单独展示概率。教师复查最新实际类，确认 logits [2,4,6] 有限，范围 [-0.75179565,1.34359407]；对错位目标计算 CE=2.1045258，一次 backward 后所有参数梯度有限，源/目标 embedding、encoder、decoder、词表头各分支梯度均非零。当前样本前向与输出接口验收通过。教师未改核心、未调用 optimizer.step、未保存权重；验证完全在内存，无临时测试产物。下一步见模块8。
 
 - 当前 EncoderBlock 构造函数没有 d_model 参数且内部固定 16，因此整模型先固定 D=16、两头、FFN=64；encoder 与 decoder 各两层，层间参数独立。
 - 分别建立源/目标 token embedding、源/目标可学习位置 embedding（位置表长度均取 8），以及目标词表头 Linear(16, 6)。保留既有 token embedding 加位置表示的写法；这是小型教学配置，不宣称逐项复现论文的六层、512 维、正余弦位置和权重共享。
