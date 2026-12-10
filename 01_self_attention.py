@@ -1,3 +1,6 @@
+# 本页总结：手写单头因果自注意力：将中文字符转为 token ID 和向量，计算 Q、K、V，
+# 再通过缩放点积、未来位置屏蔽、softmax 和 V 的加权汇总得到输出。
+
 import math
 import torch
 from torch import nn

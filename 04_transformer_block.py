@@ -1,3 +1,6 @@
+# 本页总结：按计算顺序搭建一个 Transformer Block：多头因果注意力之后，
+# 接入两次残差连接、LayerNorm 和前馈网络，最后通过词表层计算预测损失。
+
 import math
 import torch
 from torch import nn

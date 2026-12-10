@@ -1,3 +1,6 @@
+# 本页总结：划分训练句与验证句，在训练过程中定期计算两组 loss，观察拟合与过拟合。
+# 以验证集 loss 选择并保存最佳检查点，同时记录对应的训练步数和验证损失。
+
 import torch
 import importlib
 import torch.nn.functional as F

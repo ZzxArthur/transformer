@@ -1,3 +1,6 @@
+# 本页总结：从原句的不同起点构造训练片段，累加各片段的梯度后更新模型，扩大前缀覆盖。
+# 训练后保存模型参数与词表，并逐一起始字生成续写、统计整段匹配情况。
+
 import torch
 import importlib
 import torch.nn.functional as F

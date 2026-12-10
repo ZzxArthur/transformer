@@ -1,8 +1,73 @@
 # Transformer 学习
 
-更新：2026-12-07。课程目录为 `/home/hatepp/SSD512/transformer`，使用独立 Conda 环境 `transformer-learning`。当前核心目标是理解并亲手实现 Transformer。先做一个能训练、生成文本的小型 decoder-only 语言模型，再补齐原始 encoder–decoder 结构。既有 VLA 练习不作为当前作业。
+更新：2026-12-10。课程目录为 `/home/hatepp/SSD512/transformer`，使用独立 Conda 环境 `transformer-learning`。当前核心目标是理解并亲手实现 Transformer。先做一个能训练、生成文本的小型 decoder-only 语言模型，再补齐原始 encoder–decoder 结构。既有 VLA 练习不作为当前作业。
 
-当前进度：模块8两条训练样本的拟合与自主生成已验收。模块9的 [09_padding_and_loss.py](09_padding_and_loss.py) 已由用户完成encoder/decoder/cross三个调用、padding与causal mask、ignore_index逐位置CE，当前独立计算样本验收通过。尚未接入完整模型或做带PAD训练。下一模块为把mask、7类词表和有效标签loss接回完整encoder–decoder；布置前结合当前逐位置loss确认平均值应按有效标签数计算。尚未新建下一练习文件。
+当前进度（2026-12-10）：模块13主案例与PAD附加通过；模块14由用户完成07的encoder/decoder拆分与两条生成路径，教师实际CPU检查通过：固定前缀logits[1,2,9]最大差0；两条生成均为BOS you love robots EOS，四次预测每一步的完整logits均一致。教师临时hook确认原生成路径Encoder执行4次、复用memory路径1次，计数hook已移除。用户脚本当前打印ID、复用prefix_ids且未自行实现hook计数；这些不影响生成正确性，不把教师验证归为用户实现。未修改07/14核心、未保存权重或留下临时验证产物。 当前唯一任务（模块15）：在空文件15_decoder_kv_cache.py实现一个使用现有已训练第0个DecoderBlock参数的单token增量函数，缓存该层self-attention的K/V。保持06/07/12/14不变。沿用12模型（导入会训练一次），eval/no_grad；源[1,2,4,5,6]、目标前缀[0,2,3,5]。encode得到memory/源valid；目标embedding+绝对位置0..3得到X[1,4,16]。参考block(X,memory,source_valid)，增量依次输入X[:,t:t+1,:]。函数接收block/当前X/memory/源valid/cache（参数名用户定），cache初始None、后为(K,V)元组；沿dim2拼接K/V，形状[1,2,t,8]，单步Q[1,2,1,8]，A[1,2,1,t]。单token且无目标PAD，缓存只包含过去和当前，因此self attention不再套方形下三角mask（若调用09 helper传decoder=False），cross仍正常源mask；继续现有投影/三残差PostLN/cross/FFN，返回Y_new[1,1,16]与cache。拼接四步Y成[1,4,16]，和同一个block整段输出以atol/rtol1e-5对照；缓存长度1..4、数值有限；重新一段必须cache=None。此模块仅一层self-KV缓存，cross K/V仍由原模块计算；不宣称两层整模型生成或时间加速已完成。
+
+## 模块 13：观察 cross-attention 如何读取源句（主案例运行已验收，循环解释与PAD附加待完成）
+
+目的：从12的正确预测进一步理解目标各位置如何读取源句。本模块采用用户2026-12-10认可的示例规格：先解释原文/公式与直观问题，再联系06真实返回值、讲新API、列清样本与shape，最后给完整任务和验收。给定完整正确目标前缀做前向观察，与12从BOS自主生成的验收分别记录。
+
+2026-12-10 主案例检查：用户完成编码、两个hook注册和forward，但打印循环内重置block_step，argmax只打印源位置，且最后只移除了最后一个hook。教师沿用三层循环，以enumerate获得block/目标行编号，补充“源位置→encoder_ids中的词表ID→中文字”反查，以及query→目标标签和最大权重打印；保存全部handles并统一移除。未重写模型、训练或注意力核心。实际执行当前13（导入12会复现1500次CPU训练一次），共打印2层×2头×4行=16条。所有A[1,2,4,5]有限、非负、行和1；移除hook后再次同输入forward，logits完全相同，saves仍为2。第一层第一头的BOS→you最大源位置为2、源ID4即“机”、权重0.3512；这不是将“机”当成you的唯一翻译或原因。打印代码已注明助手局部补全。PAD附加尚未运行，无新权重或临时验证产物。
+
+- 用户已实现主体，教师仅局部补打印与hook清理。用importlib导入12，读取model、两侧词表、BOS_ID/EOS_ID/PAD_ID。首次导入会实际执行12的训练一次；它没有保存权重，不能把这种导入描述为直接读取历史模型。之后的检查复用这一个已训练模型。
+- 新API register_forward_hook：模块forward结束后调用hook(module,args,output)。在每个model.decoder_blocks里的block.model上注册；其返回(output_projection,A)，所以回调只记录output[1]、返回None。若使用detach，先解释其作用是将记录张量与自动求导图分离；不要修改捕获张量。保留每个handle，完成后全部remove。
+- 主案例：src_text="你爱机器人"，source[1,5]；tgt_tokens=[BOS,you,love,robots]，target[1,4]，eval/no_grad执行一次forward。应捕获两层A，每层[1,2,4,5]，共四个4×5头矩阵。
+- 列标签为“你/爱/机/器/人”；行同时标输入与预测目标，依次“BOS→you”“you→love”“love→robots”“robots→EOS”。验证每层形状、有限值、非负、行和约1，打印各行沿源维argmax对应的中文字。只观察hook不能改变正常模型输出。
+- 附加检查：源“你+4PAD”[1,5]、目标[BOS][1,1]，每层A[1,2,1,5]的PAD key列应为0。注意本模块BOS0/EOS7/PAD8。
+- A只是加权V的系数，memory每个位置已经包含上下文；最大权重所在位置不等于完整的词语对齐真值或唯一因果贡献。此前四源BOS对比留作完成主任务后的补充，不同时要求两套主任务。
+- 主案例已运行通过；当前关注循环与索引含义，PAD附加尚未实现，不提前宣称附加验收通过。
+
+参考：[原论文第3.2.3节](https://papers.neurips.cc/paper_files/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf)、[PyTorch forward hook](https://docs.pytorch.org/docs/2.15/generated/torch.nn.Module.html#torch.nn.Module.register_forward_hook)。
+
+## 模块 12：扩大组合数据与首词诊断（协作完成，固定设置运行已验收）
+
+用户于2026-12-10说明借助Antigravity完成。记录为用户与工具协作实现，不声称全部由用户独立编写；具体代写比例未核实，教师本轮未改其源码。
+
+训练9条：我→I、你→you，以及我/你×爱/看×机器人/书八种完整组合中的七种；唯一留出“你爱机器人→you love robots”。词表两侧各9项，BOS=0、EOS=7、PAD=8，与模块11的特殊ID不同。源[9,5]、完整目标[9,5]、错位目标[9,4]、logits[9,4,9]，有效监督标签32；正确使用CE(ignore_index=8)。脚本另探查了“我爱看机器人/我爱看书”，未定义其标准答案，不能计入组合准确率。
+
+2026-12-10 教师直接执行当前12源码：CPU两线程、seed42、SGD(lr=0.05)、1500次更新。源码step1500打印CE=0.001991796（更新前），教师更新后重新前向CE=0.001990109；训练整句匹配9/9，唯一留出整句匹配1/1，输出BOS you love robots EOS，首词p(I)=0.011745、p(you)=0.985035。核对训练配对无重复、留出源句不在训练列表。该运行验收通过，但仅一个种子/一个留出组合；相较11同时改变了数据、学习率和步数，不能把成功原因单独归给数据增加。未保存权重或创建临时模型/脚本/日志，既有正式权重未覆盖。
+
+## 模块 11：拟合与组合泛化的最小对照（已实现，记录训练拟合与留出失败）
+
+目的：把“训练样本预测正确”与“见过片段的新组合也预测正确”区分开，先建立模型实际学到了什么的判断依据。继续用07中的TinyTransformerSeq2Seq，不增加网络结构或token，不改06/07核心。原始随机参数网络没有翻译知识；训练更新embedding、各注意力投影、FFN、归一化与词表头，使监督token概率上升。
+
+后续完成情况：源码已实现，用户此前提供运行结果为训练三句正确、留出“你爱机器人”生成I love robots，未迁移到期望you love robots。本次未重跑11，保留这一历史观察；下面的布置说明是原任务规格。
+
+2026-12-08 教师诊断：直接在内存重新运行当前10的CPU两线程、seed42、SGD0.01、1000更新，loss=0.01634214，实际可训练参数15,735。训练见过“我爱机器人→I love robots”和“你→you”均正确；不更新参数，仅自主生成未见组合，“你爱机器人→I love robots”（期望you love robots），“我→I love robots”（期望I）均失败。不能由此断定具体记忆机制，只能说当前配置没有完成这两条组合迁移。未修改用户模型或保存权重，无临时文件。
+
+本次新实验固定三条训练配对：我→I、你→you、我爱机器人→I love robots；留出唯一组合你爱机器人→you love robots。四条中的所有token都在训练出现，但留出整句与其目标组合不参与训练。
+
+```text
+train_input_ids = [[0,6,6,6,6], [5,6,6,6,6], [0,1,2,3,4]]
+train_target_full_ids = [[0,1,5,6,6], [0,2,5,6,6], [0,1,3,4,5]]
+held_out_source = [[5,1,2,3,4]]
+held_out_expected = [0,2,3,4,5]  # 仅比较结果，不参与训练
+```
+
+- 11文件为空，核心由用户写。复用10中的词表、完整训练和生成逻辑；导入07模型并显式vocab_size=7/PAD_ID=6，CPU/seed42/SGD0.01/1000更新为固定起点。
+- 只对三条训练样本错位目标并计算CE(ignore_index=6)。源[3,5]、目标输入/labels[3,4]、logits[3,4,7]；有效标签数变为8，使用默认有效位置mean，不手写固定除6。
+- 训练完成后切eval/no_grad，从BOS逐条生成三条训练源与一条留出源，最多6个新token、遇EOS停。每条打印来源类别、源文字、期望、实际及是否整句匹配；分别报告训练3条与留出1条，不能混成总准确率。
+- 验收先看三条训练样本是否拟合（loss下降、自主生成训练样本正确），再看留出组合结果。留出失败也是有效结果，不要求强行调到正确；先保持设置并记录，不能把一次命中称为通用翻译。不要把留出目标喂作生成前缀或参与梯度。
+- 本模块尚未实现、训练或生成结果，无新权重。之后再据结果决定扩大配对数据或做条件信息诊断，不提前扩建工程。
+
+原理对应[原论文第3节的条件自回归生成](https://papers.neurips.cc/paper_files/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf)。
+
+## 模块 10：完整模型的 padding 集成与训练（局部纠错后当前样本已验收）
+
+目标：复用09中已经验证的attention函数，让真实embedding/投影生成QKV，支持不同长度源句与目标句的一批训练；不再用随机QKV模拟，不另写一套Transformer。
+
+2026-12-08 检查与修正：用户报告打印第二句源ID时KeyError:6，属于PAD编号反查映射缺失；最新源码已临时加“补”:6。教师统一两侧词表的<PAD>=6，打印源文字时过滤PAD；10显式用七类模型。另发现训练/最终CE都漏ignore_index，已补ignore_index=PAD_ID；07 encoder循环每层都读原始x，导致第一层输出被丢弃，实测其所有参数梯度均None。已改为memory=x后逐层memory=encoder_block(memory,source_valid)，保留用户其余核心。附带补齐06三个forward的mask=None默认、Encoder合头16改为实际D、07默认六类以兼容08（10显式传7）。用户将位置表max_len配置为10，本次保留。
+
+修正后直接执行最新10源码：CPU两线程、seed42、SGD0.01、1000次更新，final_loss=0.01634214；主程序输出“我爱机器人→BOS I love robots EOS”“你→BOS you EOS”。教师用同一已训练模型比较源[[5]]与[[5,6,6,6,6]]、同目标前缀[[0,2]]，logits最大差9.536743e-7；两个encoder层参数梯度均有限非零。旧默认六类[2,4,6]接口、06不传mask调用、d_model32前向也通过内存检查。这是当前两条训练样本验收，不是泛化证据。没有保存权重、生成临时模型/测试脚本/日志或缓存；只做本轮明确局部修改。
+
+1. 09：教师已将所有演示放入main保护，导入只提供attention函数，函数核心未动。用户为attention的valid增加默认None语义：None时跳过padding遮挡，因果规则仍由decoder开关独立决定。这样旧06演示调用可继续使用。
+2. 06的三个模块：从09导入函数，统一建议别名masked_attention，避免与DecoderBlock内部名为attention的张量冲突。保留各自QKV投影、拆头/合头、输出投影、残差、归一化和FFN，只替换S/mask/softmax/AV这一段。EncoderBlock.forward增加源有效表；CrossAttention.forward增加源有效表；DecoderBlock.forward增加源/目标有效表。新增mask参数默认None，具体参数名/顺序由用户设计并保持调用一致。encoder self使用源valid/非因果，decoder self使用目标valid/因果，cross使用源valid/非因果。
+3. 07完整模型：构造时可指定词表大小，默认保持6以兼容08；本次新脚本指定7，两个token embedding和目标词表头都跟随该大小，PAD编号6。D16、位置表长度8、两侧各两层沿用。forward在入口根据input_ids/output_ids分别生成源/目标有效表，各层只接收并传递这些表。encoder容器改为ModuleList并显式循环传源表；decoder循环同时传源/目标表。每层decoder仍读取同一份最终memory，返回原始logits。
+4. 10新脚本：保持空文件，由用户写完整训练与生成主流程，可参考08。数据仍为09的src=[[0,1,2,3,4],[5,6,6,6,6]]与完整目标[[0,1,3,4,5],[0,2,5,6,6]]。目标错位得到[2,4]，模型输出[2,4,7]，ignore_index=6的mean CE只平均六个有效标签。CPU、种子42、SGD lr0.01、1000次更新为起点，打印训练和最终loss，分别从BOS生成到EOS，最多6个新token。
+5. 验收：真实模型loss有限并下降，先争取低于0.05，两条训练源分别自主生成BOS I love robots EOS与BOS you EOS；用同一模型、同一目标前缀比较源[[5]]和[[5,6,6,6,6]]，目标logits应近似相同。旧08默认六类调用仍可用。测试由教师在用户实现后做，不把随机QKV验收算作已完成真实集成。仅两条训练样本拟合，不宣称泛化。
+
+参考：[原论文图1与第3.2.3节](https://papers.neurips.cc/paper_files/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf)、[ModuleList](https://docs.pytorch.org/docs/2.15/generated/torch.nn.ModuleList.html)、[ignore_index](https://docs.pytorch.org/docs/2.15/generated/torch.nn.CrossEntropyLoss.html)。
 
 ## 模块 9：padding、三种注意力遮挡与目标 loss（独立计算当前样本已验收）
 

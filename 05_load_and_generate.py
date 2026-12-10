@@ -1,3 +1,6 @@
+# 本页总结：从 tiny_transformer.pt 读取词表和模型参数，重建语言模型并恢复权重。
+# 随后从多个起始字逐 token 生成，检查保存后的模型能否复现相应句子片段。
+
 import torch
 import importlib
 from pathlib import Path

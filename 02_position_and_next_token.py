@@ -1,3 +1,6 @@
+# 本页总结：在单头因果注意力中加入可学习的位置向量和词表输出层，
+# 将完整句子错位成输入与目标，计算下一个 token 预测的 logits 和交叉熵损失。
+
 import math
 import torch
 import torch.nn as nn

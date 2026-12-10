@@ -1,3 +1,6 @@
+# 本页总结：显式写出两个独立注意力头，各自计算 Q、K、V 和因果注意力，
+# 将两个头的输出拼接、投影，再计算下一个 token 预测的交叉熵损失。
+
 import math
 import torch
 import torch.nn as nn

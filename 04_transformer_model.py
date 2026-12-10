@@ -1,3 +1,6 @@
+# 本页总结：将因果注意力、残差、LayerNorm 和前馈网络封装为 TransformerBlock，
+# 再堆叠两层组成 TinyTransformerLM；直接运行本文件会演示一次 SGD 参数更新。
+
 import math
 import torch
 import torch.nn as nn

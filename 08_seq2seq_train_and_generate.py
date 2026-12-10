@@ -1,3 +1,6 @@
+# 本页总结：用两组中英配对样本训练完整 Encoder–Decoder，目标句包含 BOS、EOS 并错位监督。
+# 训练后从 BOS 开始逐词贪心生成英文，遇到 EOS 或达到长度上限时停止。
+
 import importlib
 import torch
 import torch.nn.functional as F

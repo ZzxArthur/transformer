@@ -1,3 +1,6 @@
+# 本页总结：用合并投影和 reshape、transpose 同时计算多个注意力头，
+# 完成拆头、因果注意力、合头、输出投影，以及批量 token 预测的损失计算。
+
 import math
 import torch
 import torch.nn as nn

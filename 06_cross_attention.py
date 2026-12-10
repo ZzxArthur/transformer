@@ -1,7 +1,13 @@
+# 本页总结：实现多头 Cross-Attention：Q 来自 Decoder 隐藏表示，K、V 来自 Encoder memory。
+# 支持屏蔽源 PAD 位置，返回合头投影后的输出和各头的注意力权重矩阵。
+
 import math
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+import importlib
+
+masked_attention = importlib.import_module("09_padding_and_loss").masked_attention
 
 
 class CrossAttention(nn.Module):
@@ -14,7 +20,7 @@ class CrossAttention(nn.Module):
 
         self.attention_projected = nn.Linear(in_features=d_model, out_features=d_model)
 
-    def forward(self, decoder_hidden, memory):
+    def forward(self, decoder_hidden, memory, source_valid=None):
         B, T, D = decoder_hidden.shape
         T1 = memory.shape[1]
         H = 2
@@ -22,22 +28,26 @@ class CrossAttention(nn.Module):
 
         multi_crossQhead_projection = self.multi_crossQhead_projected(decoder_hidden)
         single_crossQhead_projection = multi_crossQhead_projection.reshape(B, T, H, head_dim)
-        single_crossQhead_projection = single_crossQhead_projection.transpose(1, 2)
+        crossQhead_projection = single_crossQhead_projection.transpose(1, 2)
 
         multi_crossKhead_projection = self.multi_crossKhead_projected(memory)
         single_crossKhead_projection = multi_crossKhead_projection.reshape(B, T1, H, head_dim)
-        single_crossKhead_projection = single_crossKhead_projection.transpose(1, 2)
+        crossKhead_projection = single_crossKhead_projection.transpose(1, 2)
 
         multi_crossVhead_projection = self.multi_crossVhead_projected(memory)
         single_crossVhead_projection = multi_crossVhead_projection.reshape(B, T1, H, head_dim)
-        single_crossVhead_projection = single_crossVhead_projection.transpose(1, 2)
+        crossVhead_projection = single_crossVhead_projection.transpose(1, 2)
 
-        S = single_crossQhead_projection @ single_crossKhead_projection.transpose(2, 3) / math.sqrt(head_dim)
-        A = F.softmax(S, dim=-1)
-        C = A @ single_crossVhead_projection
-        C = C.transpose(1, 2).reshape(B, T, D)
-        C = self.attention_projected(C)
-        return C, A
+        C, A = masked_attention(
+            crossQhead_projection,
+            crossKhead_projection,
+            crossVhead_projection,
+            valid=source_valid
+            )
+
+        attention = C.transpose(1, 2).reshape(B, T, D)
+        attention_projection = self.attention_projected(attention)
+        return attention_projection, A
 
 
 if __name__ == "__main__":
