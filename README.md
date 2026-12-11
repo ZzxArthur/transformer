@@ -2,7 +2,7 @@
 
 更新：2026-12-10。课程目录为 `/home/hatepp/SSD512/transformer`，使用独立 Conda 环境 `transformer-learning`。当前核心目标是理解并亲手实现 Transformer。先做一个能训练、生成文本的小型 decoder-only 语言模型，再补齐原始 encoder–decoder 结构。既有 VLA 练习不作为当前作业。
 
-当前进度：模块1–15已按课程记录验收。模块16最新验收（2026-12-11）：用户修正位置、层间输入、缓存回写、词表投影缩进与and停止条件后，教师实际执行当前16，输出[0,2,3,5,7]，四步完整logits与原decoder相同前缀末位置一致，最大差1.192e-6；两层self K投影输入均为[1,1,1,1]，两层最终K/V均[1,2,4,8]。用户脚本当前未打印生成结果或自行实现参考对照；不将教师临时检查归为用户实现。teacher hooks已清理，未训练/保存或产生临时文件。模块17唯一作业：在空17_cross_attention_kv_cache.py复用15已加载的model，沿用16的两层self-cache生成结构，将每层cross-attention的memory投影K/V提前到生成循环外。源[1,2,4,5,6]、BOS0/EOS7，eval/no_grad，encode一次；对每个block.model用其自己的multi_crossKhead_projected和multi_crossVhead_projected处理memory，并拆为[1,2,5,8]，保存在cross_caches[i]=(K_cross,V_cross)。每步cross只对当前U1投影Q_cross[1,2,1,8]，读取固定cross KV，经源padding mask、softmax/AV/合头和该cross模块attention_projected返回(C,A)。新17实现cross_attention_cached（函数名/参数用户自定），并复制用户15单步函数到17仅替换cross调用、增加对应cross_cache参数，保持15/16核心不变；self_cache随目标增长，cross_cache固定且不追加，层间独立。沿用16的绝对位置与逐层传递，词表投影在所有层之后。验收同源生成BOS you love robots EOS；每步logits与同前缀原model.decoder末位置以1e-5对照；两层cross KV始终[1,2,5,8]；教师仅计缓存路径确认每层cross K/V投影各一次，验证参考前向不混入计数。17尚未实现/验收，不新增依赖、训练、权重或缓存引擎。
+当前进度：模块1–16按课程记录已检查，尚未完成独立实现的验收项以交接为准。模块17最新状态（2026-12-11）：用户写出cross KV预计算和两种单步函数，尚无生成循环。教师局部修正cross Q拆头/从U1取B,T,D、masked_attention全局函数调用、decoder_kvcache与函数名混用、传入block.model和U1的实参，并给memory/cross缓存准备加no_grad。当前两个函数与缓存准备通过教师外部内存生成循环验证：同16输出[0,2,3,5,7]、四步logits差0；每层cross Q/K/V调用由4/4/4变4/1/1，cross KV固定[1,2,5,8]。教师循环未写入17，不把临时验证当作用户完整模块；用户唯一下一步是将16逐词循环接入17，给第i层传decoder self cache与cross_caches[i]并打印结果，随后验收完整17。16保持不变，无训练/保存/临时产物，hooks已清理。
 
 ## 模块 13：观察 cross-attention 如何读取源句（主案例运行已验收，循环解释与PAD附加待完成）
 

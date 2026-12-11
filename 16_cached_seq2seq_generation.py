@@ -6,7 +6,7 @@ import torch
 
 m15 = importlib.import_module("15_decoder_kv_cache")
 model = m15.model
-step_kv_cache = m15.step_kv_cache
+decoder_kv_cache = m15.decoder_kv_cache
 decoder_token_to_id = m15.decoder_token_to_id
 
 source_ids = torch.tensor([[1, 2, 4, 5, 6]], dtype=torch.long)
@@ -32,7 +32,7 @@ with torch.no_grad():
 
         for i, block in enumerate(model.decoder_blocks):
             decoder_new_x = decoder_x
-            new_y, kv_cache = step_kv_cache(
+            new_y, kv_cache = decoder_kv_cache(
                 block,
                 decoder_new_x,
                 memory,

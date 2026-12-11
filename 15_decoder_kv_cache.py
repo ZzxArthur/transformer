@@ -42,7 +42,7 @@ target_ids = torch.tensor([[0, 2, 3, 5]], dtype=torch.long)
 # 沿序列维追加 K、V，各层分别保存缓存。
 
 
-def step_kv_cache(block, decoder_new_x, memory, source_valid, kv_cache):
+def decoder_kv_cache(block, decoder_new_x, memory, source_valid, kv_cache):
     B, T, D = decoder_new_x.shape  # 本次 T=1
     H = 2
     head_dim = D // H
@@ -90,7 +90,7 @@ with torch.no_grad():
     kv_cache = None               # 第一步，还没有历史
     for t in range(target_ids.shape[1]):
         decoder_new_x = decoder_x[:, t:t+1, :]
-        new_y, kv_cache = step_kv_cache(
+        new_y, kv_cache = decoder_kv_cache(
             block,
             decoder_new_x,
             memory,
