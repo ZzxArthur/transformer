@@ -29,8 +29,8 @@ model = TinyTransformerSeq2Seq(
     PAD_ID=encoder_token_to_id["<PAD>"],
     max_len=10,
 )
-
 model.load_state_dict(checkpoint["model_state_dict"])
+
 model.eval()
 
 block = model.decoder_blocks[0]
