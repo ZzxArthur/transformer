@@ -1,5 +1,9 @@
 # Transformer 学习
 
+> 阶段收尾（2026-12-15）：用户确认本课程先告一段落，后续直接从[vla-learning交接](../vla-learning/学习交接.md)继续。保留已有成果，暂停24，不在本目录追加新作业。
+
+2026-12-15 当前主线调整：用户要求恢复真实VLA学习与更完整的数据/训练实验，暂停空24_layernorm_and_rmsnorm.py及后续零碎组件作业。模块1–23成果和已有权重保留，本目录作为阅读真实SmolVLA时的按需参考，不要求继续逐项手写新组件。当前唯一下一步与实验边界以[SmolVLA交接](../vla-learning/学习交接.md)顶部为准：先匹配LIBERO spatial0的多episode示范，再完成有限预算微调及微调前后同协议仿真评估；当前恢复的真实CPU样本前向已通过，尚无完整策略训练更新。下方内容是Transformer阶段历史与可复用资料。
+
 更新：2026-12-10。课程目录为 `/home/hatepp/SSD512/transformer`，使用独立 Conda 环境 `transformer-learning`。当前核心目标是理解并亲手实现 Transformer。先做一个能训练、生成文本的小型 decoder-only 语言模型，再补齐原始 encoder–decoder 结构。既有 VLA 练习不作为当前作业。
 
 当前进度：模块1–19按课程记录已检查；标签平滑已介绍。2026-12-14用户主动删除20_label_smoothing.py，认为标签平滑无需长脚本，下次需要时直接作为loss参数加入。尊重删除，不恢复20；历史检测结果只保留历史记录，不据此布置重做。后续辅助训练超参数优先简明解释和直接调用，避免单独展开长实验；核心Transformer机制仍按完整模块教学。模块21唯一任务：空21_rope.py学习RoPE如何使Q/K点积含相对位置，模型06/07及已有权重不改。已读RoFormer§3.2.1–3.2.2 Eq13–16，参考HF Llama当前官方apply_rotary_pos_emb设计；本课固定论文的相邻维配对约定，HF实现采用half-split，不能直接混用维排列。用户实现apply_rope(x,positions)，float32 x[B,H,T,d_head]，positions[T]绝对位置long，当前d_head8偶数，i=0..3，frequency_i=10000^(-2i/8)=[1,.1,.01,.001]，angle=position*frequency；对(x0,x1),(x2,x3),(x4,x5),(x6,x7)各执行二维cos/sin旋转，返回同shape，分别用于Q/K，V不旋转。二维公式a'=a cosφ-b sinφ,b'=a sinφ+b cosφ说明方向改变、长度不变；固定内容下q_m^T k_n=q^T R(n-m)k。主例torch.manual_seed42/x[1,2,4,8]/positions[0,1,2,3]；验收位置0不变、各向量范数不变、整段旋转与按绝对位置逐token旋转拼接一致(1e-5)。固定q=[1..8]、k=[8..1]，分别位置(2,5)/(7,10)点积一致，(2,6)不同。positions逐token不能重置0；不训练、不换旧position_embedding、不声称原12.pt可直接换RoPE。21核心由用户写，文件仍为空；教师仅stdin预检规格可行，未保存任何函数/模型/临时产物。

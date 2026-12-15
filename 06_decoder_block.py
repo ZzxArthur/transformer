@@ -12,11 +12,13 @@ CrossAttention = importlib.import_module(
     "06_cross_attention"
 ).CrossAttention
 masked_attention = importlib.import_module("09_padding_and_loss").masked_attention
+apply_rope = importlib.import_module("20_rope").apply_rope
 
 
 class DecoderBlock(nn.Module):
-    def __init__(self, d_model=16):
+    def __init__(self, d_model=16, use_rope=False):
         super().__init__()
+        self.use_rope = use_rope
         self.multi_Qhead_projected = nn.Linear(d_model, d_model, bias=False)
         self.multi_Khead_projected = nn.Linear(d_model, d_model, bias=False)
         self.multi_Vhead_projected = nn.Linear(d_model, d_model, bias=False)
@@ -34,7 +36,7 @@ class DecoderBlock(nn.Module):
 
         self.attention_projected = nn.Linear(in_features=d_model, out_features=d_model)
 
-    def forward_step(self, x_new, source_valid, self_cache, cross_cache):
+    def forward_step(self, x_new, source_valid, self_cache, cross_cache, position_ids):
         B, T, D = x_new.shape  # 本次 T=1
         H = 2
         head_dim = D // H
@@ -47,6 +49,11 @@ class DecoderBlock(nn.Module):
 
         V_new = self.multi_Vhead_projected(x_new)
         V_new = V_new.reshape(B, T, H, head_dim).transpose(1, 2)
+
+        if self.use_rope:
+
+            Q_new = apply_rope(Q_new, position_ids)
+            K_new = apply_rope(K_new, position_ids)
 
         if self_cache is None:
             # 第一次 没有历史
@@ -91,6 +98,11 @@ class DecoderBlock(nn.Module):
         multi_Vhead_projection = self.multi_Vhead_projected(x)
         Vhead_projection = multi_Vhead_projection.reshape(B, T, H, head_dim)
         Vhead_projection = Vhead_projection.transpose(1, 2)
+
+        if self.use_rope:
+            position = torch.arange(T)
+            Qhead_projection = apply_rope(Qhead_projection, position)
+            Khead_projection = apply_rope(Khead_projection, position)
 
         C, A = masked_attention(
             Qhead_projection,

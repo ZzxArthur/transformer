@@ -12,9 +12,10 @@ DecoderBlock = importlib.import_module("06_decoder_block").DecoderBlock
 
 
 class TinyTransformerSeq2Seq(nn.Module):
-    def __init__(self, d_model=16, vocab_size=6, PAD_ID=6, max_len=10):
+    def __init__(self, d_model=16, vocab_size=6, PAD_ID=6, max_len=10, use_rope=False):
         super().__init__()
         self.PAD_ID = PAD_ID
+        self.use_rope = use_rope
         self.encoder_embedding = nn.Embedding(num_embeddings=vocab_size,
                                             embedding_dim=d_model)
         self.encoder_position_embedding = nn.Embedding(num_embeddings=max_len,
@@ -28,14 +29,14 @@ class TinyTransformerSeq2Seq(nn.Module):
             EncoderBlock(d_model) for _ in range(2)
         ])
         self.decoder_blocks = nn.ModuleList([
-            DecoderBlock(d_model) for _ in range(2)
+            DecoderBlock(d_model, use_rope) for _ in range(2)
         ])
 
         self.target_vocab_projected = nn.Linear(d_model, vocab_size)
 
     def encoder(self, encoder_ids):
         source_valid = encoder_ids != self.PAD_ID
-  
+
         encoder_position = torch.arange(encoder_ids.shape[1], device=encoder_ids.device)
         encoder_x = self.encoder_embedding(encoder_ids) + \
                         self.encoder_position_embedding(encoder_position)
@@ -47,7 +48,10 @@ class TinyTransformerSeq2Seq(nn.Module):
     def decoder(self, decoder_ids, memory, source_valid):
         target_valid = decoder_ids != self.PAD_ID
         decoder_position = torch.arange(decoder_ids.shape[1], device=decoder_ids.device)
-        decoder_x = self.decoder_embedding(decoder_ids) + \
+        if self.use_rope:
+            decoder_x = self.decoder_embedding(decoder_ids)
+        else:
+            decoder_x = self.decoder_embedding(decoder_ids) + \
                     self.decoder_position_embedding(decoder_position)
 
         for decoder_block in self.decoder_blocks:
@@ -57,10 +61,14 @@ class TinyTransformerSeq2Seq(nn.Module):
 
     def decoder_step(self, current_ids, position, source_valid, self_caches, cross_caches):
         position_ids = torch.tensor([position], dtype=torch.long, device=current_ids.device)
-        x_new = self.decoder_embedding(current_ids) + self.decoder_position_embedding(position_ids)
+        if self.use_rope:
+            x_new = self.decoder_embedding(current_ids)
+        else:
+            x_new = self.decoder_embedding(current_ids) + self.decoder_position_embedding(position_ids)
+            
         for i, decoder_block in enumerate(self.decoder_blocks):
             y_new, self_caches[i] = decoder_block.forward_step(
-                x_new, source_valid, self_caches[i], cross_caches[i]
+                x_new, source_valid, self_caches[i], cross_caches[i], position_ids
             )
             x_new = y_new
         logits = self.target_vocab_projected(y_new)

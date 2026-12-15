@@ -1,5 +1,7 @@
 # Transformer 学习工作区
 
+2026-12-15 主线调整：用户要求恢复兄弟目录`../vla-learning`的真实VLA学习，以完整数据/微调/仿真实验和真实架构为主，停止持续拆分基础组件作业。模块1–23成果保留；空24_layernorm_and_rmsnorm.py暂停，不再作为前置任务。Transformer源码作为阅读SmolVLA时的按需参考；当前主线和唯一下一步见`../vla-learning/学习交接.md`。原有核心理解、源码归属、证据边界和历史动机教学约定仍适用。
+
 课程目录已于 2026-12-01 移至 `/home/hatepp/SSD512/transformer`，使用独立 Conda 环境 `transformer-learning`。入口为 `README.md`，解释器为 `/home/hatepp/miniconda3/envs/transformer-learning/bin/python`。原 VLA 代码与环境保留在兄弟目录，不作为当前作业。
 
 ## 教学目标和分工
